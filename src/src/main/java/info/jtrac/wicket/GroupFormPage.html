@@ -1,0 +1,80 @@
+<html>
+    <body>
+        <wicket:extend>
+            <div class="heading"><wicket:message key="group_form.heading"/></div>
+            <form wicket:id="form">
+                <div wicket:id="feedback"></div>
+                <table class="jtrac">
+                    <tr class="header">
+                        <th colspan="2"><wicket:message key="group_form.details"/></th>
+                    </tr>
+                    <tr>
+                        <td><wicket:message key="group_form.name"/></td>
+                        <td><input type="text" wicket:id="name" size="40"/></td>
+                    </tr>
+                    <tr>
+                        <td><wicket:message key="group_form.description"/></td>
+                        <td><input type="text" wicket:id="description" size="60"/></td>
+                    </tr>
+                    <tr>
+                        <td><wicket:message key="group_form.ldapGroupName"/></td>
+                        <td><input type="text" wicket:id="ldapGroupName" size="40"/></td>
+                    </tr>
+                    <tr>
+                        <td><wicket:message key="group_form.active"/></td>
+                        <td><input type="checkbox" wicket:id="active"/></td>
+                    </tr>
+                </table>
+
+                <br/>
+
+                <table class="jtrac">
+                    <tr class="header">
+                        <th colspan="3"><wicket:message key="group_form.members"/></th>
+                    </tr>
+                    <tr>
+                        <td colspan="2"><select wicket:id="memberChoice"/></td>
+                        <td align="right"><input type="submit" wicket:id="addMember" wicket:message="value:group_form.addMember"/></td>
+                    </tr>
+                    <tr>
+                        <th><wicket:message key="group_form.memberName"/></th>
+                        <th><wicket:message key="group_form.memberLogin"/></th>
+                        <th><wicket:message key="group_form.remove"/></th>
+                    </tr>
+                    <tr wicket:id="members">
+                        <td wicket:id="name"></td>
+                        <td wicket:id="loginName"></td>
+                        <td align="center"><a href="#" wicket:id="remove"><wicket:message key="group_form.remove"/></a></td>
+                    </tr>
+                </table>
+
+                <br/>
+
+                <table class="jtrac">
+                    <tr class="header">
+                        <th colspan="2"><wicket:message key="group_form.spaceRoles"/></th>
+                    </tr>
+                    <tr>
+                        <td colspan="2">
+                            <select wicket:id="space"/>
+                            <span wicket:id="roleAllocatePanel"></span>
+                            <input type="submit" wicket:id="addRoles" wicket:message="value:group_form.addRoles"/>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th><wicket:message key="group_form.spaceRole"/></th>
+                        <th><wicket:message key="group_form.remove"/></th>
+                    </tr>
+                    <tr wicket:id="spaceRoles">
+                        <td><span wicket:id="space"></span> : <b wicket:id="roleKey"></b></td>
+                        <td align="center"><a href="#" wicket:id="remove"><wicket:message key="group_form.remove"/></a></td>
+                    </tr>
+                </table>
+
+                <br/>
+                <input type="submit" wicket:id="save" wicket:message="value:group_form.save"/>
+                <a href="#" wicket:id="cancel"><wicket:message key="group_form.cancel"/></a>
+            </form>
+        </wicket:extend>
+    </body>
+</html>

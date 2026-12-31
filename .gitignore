@@ -1,0 +1,17 @@
+# build output and scratch
+work/
+dist/
+out/
+build/
+*.war
+*.class
+*.log
+
+# provided dependency, take it from Maven Central (javax.servlet:javax.servlet-api:3.1.0)
+extra/*.jar
+
+# never commit database content or secrets
+*.sql
+*.dump
+*.properties.local
+jtrac.properties

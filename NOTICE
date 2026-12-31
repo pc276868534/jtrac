@@ -1,0 +1,29 @@
+jtrac (HUT fork)
+================
+
+This product is a derivative work of JTrac 2.3.3.
+
+  JTrac - Simple Issue Tracking
+  Copyright 2002-2005 the original author or authors.
+  Project home: https://sourceforge.net/projects/j-trac/
+  Source baseline: SVN trunk r1490
+
+Licensed under the Apache License, Version 2.0 (see src/license.txt).
+The original NOTICE is kept at src/notice.txt.
+
+Changes in this fork (all inside the info.jtrac packages, no new third party
+dependencies):
+
+  1. user groups: a group carries a member list plus a set of (space, role)
+     mappings. Saving a group materialises those mappings into ordinary
+     user_space_roles rows tagged with a group id, so members inherit the
+     group's space roles without touching JTrac's authorisation core.
+     New tables: user_groups, group_members, group_space_roles;
+     new nullable column: user_space_roles.group_id.
+  2. user_groups.ldap_group_name is reserved for a future LDAP driven member
+     sync. No LDAP runtime sync is implemented in this release.
+  3. removed the built in wiki and rest servlet, header wiki link points to an
+     external DokuWiki, session cookie set http-only.
+
+This repository intentionally contains no database dumps, no schema data and no
+credentials.

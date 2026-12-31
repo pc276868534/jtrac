@@ -1,0 +1,29 @@
+<html>
+    <body>
+        <wicket:extend>
+            <div class="heading">
+                <wicket:message key="group_list.heading"/>
+                [ <a href="#" wicket:id="create"><wicket:message key="group_list.create"/></a> ]
+            </div>
+            <div wicket:id="feedback"></div>
+            <table class="jtrac">
+                <tr>
+                    <th><wicket:message key="group_list.name"/></th>
+                    <th><wicket:message key="group_list.ldapGroupName"/></th>
+                    <th><wicket:message key="group_list.description"/></th>
+                    <th><wicket:message key="group_list.active"/></th>
+                    <th><wicket:message key="group_list.edit"/></th>
+                    <th><wicket:message key="group_list.delete"/></th>
+                </tr>
+                <tr wicket:id="groups">
+                    <td wicket:id="name"></td>
+                    <td wicket:id="ldapGroupName"></td>
+                    <td wicket:id="description"></td>
+                    <td align="center" wicket:id="active"></td>
+                    <td align="center" wicket:id="edit"><a href="#"><img src="resources/edit.gif"/></a></td>
+                    <td align="center" wicket:id="delete"><a href="#"><img src="resources/error.gif"/></a></td>
+                </tr>
+            </table>
+        </wicket:extend>
+    </body>
+</html>
