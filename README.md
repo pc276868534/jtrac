@@ -24,6 +24,8 @@
 
 界面上的每个"添加成员 / 添加空间角色 / 移除"都是**即时落库并重载页面**，不存在"改了没保存就丢"的状态。
 
+组页面等价于"发权限"（一个组就是一批空间+角色），所以入口不仅靠菜单隐藏，而是三层拦截：页面构造函数、`JtracApplication` 的页面实例化授权、`JtracImpl` 的服务层校验，非超级管理员一律打回。新增组相关页面时记得同步加进 `JtracApplication.requiresSuperUser()`。
+
 ### 2. LDAP 预留
 
 `user_groups.ldap_group_name` 字段已预留（表单里可填"LDAP 组"），用于将来把组成员交给 LDAP 目录同步。**当前版本没有实现 LDAP 运行时同步**：`jtrac.properties` 里 `ldap.*` 未启用时，成员仍在页面手工维护；启用 LDAP 后需要再加一个同步任务，把目录组成员写进 `group_members`。
@@ -90,6 +92,26 @@ mysql -h<jtrac-mysql> -u<用户> -p <库名> < sql/group-tables-migration.sql
 - 组只在 `user_space_roles` 层面授权，不改变 JTrac 的 `ROLE_ADMIN` / 空间角色判定逻辑
 - 组删除会连带删除该组物化出来的授权行；手工授权的行保留
 - 组成员变动即时生效，用户下次登录/刷新页面后看到的空间列表随之变化（JTrac 每次请求都按库判定权限）
+
+## 版本记录
+
+只列表结构或行为上的变化，方便对照回滚。
+
+| tag | 内容 |
+|---|---|
+| `2.3.3-hut.1` | 组功能初版：三张新表 + 物化授权 + 组列表/组表单 |
+| `2.3.3-hut.2` | 老库升级修复：组相关关联全部 `foreign-key="none"`，`sql/group-tables-migration.sql` |
+| `2.3.3-hut.3` | 组成员页显示"（来自组 X）"、组继承行禁止单独删除；用户页新增"所属用户组"（一人可进多组）；LDAP 组名字段支持多值 |
+| `2.3.3-hut.4` | 组写入改 HQL 批量删除（修 `ObjectDeletedException`）；同步改"两遍扫"，删后能再加回 |
+| `2.3.3-hut.5` | 写方法改名 `store*` 以落进写事务（修 `read-only mode`）；"管理用户组"菜单移到"管理用户"下方 |
+| `2.3.3-hut.6` | 修组内"移除空间/角色"的 `StaleStateException`（只移集合，交给孤儿删除）；新建组 id 回写；超管三层守卫；多组交叉同角色不丢权；移除授权按 id 身份删；`sync*` 进写事务；LDAP 列宽 500 补迁移；组名长度与重名提示 |
+
+### 几个踩过的 Hibernate 坑（改代码前先看）
+
+1. **删子对象不要用 HQL 批量删**：`User.spaceRoles` / `UserGroup.spaceRoles` 都是 `cascade=all` / `all-delete-orphan`，批量删了行再从集合里移出，flush 时会再删一次 → `Batch update returned unexpected row count from update [0]`。正确做法是只动集合，交给孤儿删除。
+2. **`merge()` 不回写 id**：新建对象 `merge` 后原实例 id 仍是 0，要用返回值。
+3. **事务白名单靠方法名前缀**：`applicationContext.xml` 只让 `store*/update*/remove*/bulkUpdate*/sync*` 开写，其余只读。新写方法必须叫这些名字，否则 `Write operations are not allowed in read-only mode`。
+4. **`merge` 之后要 `flush`**：否则紧随的同步查询读到入库前的快照，会出现"刚加完第二个成员，查出来只有 1 个"。
 
 ## 许可与致谢
 

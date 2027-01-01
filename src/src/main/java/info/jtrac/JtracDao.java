@@ -107,6 +107,8 @@ public interface JtracDao {
     UserGroup storeUserGroup(UserGroup userGroup);
     UserGroup loadUserGroup(long id);
     void removeUserGroup(UserGroup userGroup);
+    void removeGroupSpaceRole(info.jtrac.domain.GroupSpaceRole groupSpaceRole);
+    void deleteUserSpaceRoleById(long id);
     List<UserGroup> findAllUserGroups();
     List<User> findUsersForGroup(long groupId);
     List<UserSpaceRole> findUserSpaceRolesByGroup(long groupId);

@@ -16,9 +16,11 @@
 
 package info.jtrac.wicket;
 
+import info.jtrac.domain.GroupSpaceRole;
 import info.jtrac.domain.Role;
 import info.jtrac.domain.Space;
 import info.jtrac.domain.User;
+import info.jtrac.domain.UserGroup;
 import info.jtrac.domain.UserSpaceRole;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -40,6 +42,7 @@ import org.apache.wicket.markup.html.list.ListItem;
 import org.apache.wicket.markup.html.list.ListView;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.model.BoundCompoundPropertyModel;
+import org.apache.wicket.model.PropertyModel;
 
 /**
  * user allocate page
@@ -82,9 +85,18 @@ public class UserAllocatePage extends BasePage {
         
         private User user;
         private Space space;              
+        private UserGroup selectedGroup;
                         
         private RoleAllocatePanel roleAllocatePanel;      
         private Button allocateButton;                
+        
+        public UserGroup getSelectedGroup() {
+            return selectedGroup;
+        }
+        
+        public void setSelectedGroup(UserGroup selectedGroup) {
+            this.selectedGroup = selectedGroup;
+        }
         
         private void initRoleChoice(Space space) {
             List<String> roleKeys = user.getRoleKeys(space);
@@ -237,6 +249,73 @@ public class UserAllocatePage extends BasePage {
                 initRoleChoice(space);
             }    
             
+            //================ user groups (a user may sit in several) ==========
+
+            WebMarkupContainer groupsBox = new WebMarkupContainer("groupsBox");
+            groupsBox.setVisible(isPrincipalSuperUser);
+            add(groupsBox);
+
+            groupsBox.add(new ListView("groups", getJtrac().findUserGroupsForUser(userId)) {
+                protected void populateItem(ListItem listItem) {
+                    final UserGroup ug = (UserGroup) listItem.getModelObject();
+                    if(listItem.getIndex() % 2 == 1) {
+                        listItem.add(sam);
+                    }
+                    listItem.add(new Label("groupName", ug.getName()));
+                    StringBuffer roles = new StringBuffer();
+                    for(GroupSpaceRole gsr : ug.getSpaceRolesSorted()) {
+                        if(roles.length() > 0) {
+                            roles.append(", ");
+                        }
+                        roles.append(gsr.getSpace().getPrefixCode()).append(":").append(gsr.getRoleKey());
+                    }
+                    listItem.add(new Label("groupRoles", roles.toString()));
+                    listItem.add(new Link("removeGroup") {
+                        public void onClick() {
+                            String groupName = ug.getName();
+                            getJtrac().removeUserGroupMember(userId, ug.getId());
+                            UserAllocatePage page = new UserAllocatePage(userId, previous);
+                            page.info(localize("user_allocate_space.groupRemoved") + ": " + groupName);
+                            setResponsePage(page);
+                        }
+                    });
+                }
+            });
+
+            List<UserGroup> joinable = new ArrayList<UserGroup>();
+            for(UserGroup g : getJtrac().findAllUserGroups()) {
+                if(g.isActive() && !g.containsMember(userId)) {
+                    joinable.add(g);
+                }
+            }
+            DropDownChoice groupChoice = new DropDownChoice("groupChoice",
+                    new PropertyModel(this, "selectedGroup"),
+                    joinable,
+                    new IChoiceRenderer() {
+                        public Object getDisplayValue(Object o) {
+                            return ((UserGroup) o).getName();
+                        }
+                        public String getIdValue(Object o, int i) {
+                            return ((UserGroup) o).getId() + "";
+                        }
+                    });
+            groupChoice.setNullValid(true);
+            groupsBox.add(groupChoice);
+
+            groupsBox.add(new Button("joinGroup") {
+                @Override
+                public void onSubmit() {
+                    if(selectedGroup == null) {
+                        return;
+                    }
+                    String groupName = selectedGroup.getName();
+                    getJtrac().storeUserGroupMember(selectedGroup.getId(), userId);
+                    UserAllocatePage page = new UserAllocatePage(userId, previous);
+                    page.info(localize("user_allocate_space.groupJoined") + ": " + groupName);
+                    setResponsePage(page);
+                }
+            });
+
             // make admin ======================================================                                                    
             
             WebMarkupContainer makeAdmin = new WebMarkupContainer("makeAdmin");

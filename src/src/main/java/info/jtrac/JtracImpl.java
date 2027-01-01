@@ -632,10 +632,33 @@ public class JtracImpl implements Jtrac {
     }
 
     public void removeUserSpaceRole(UserSpaceRole userSpaceRole) {
+        if (userSpaceRole == null) {
+            return;
+        }
+        if (userSpaceRole.isFromGroup()) {
+            // inherited grants belong to the group: one-off deletion would only be
+            // undone (or half undone) by the next group sync, so refuse it here
+            logger.warn("refusing to remove user_space_role id=" + userSpaceRole.getId()
+                    + " (" + userSpaceRole.getRoleKey() + ") because it is inherited from user group '"
+                    + (userSpaceRole.getGroup() == null ? "?" : userSpaceRole.getGroup().getName()) + "'");
+            return;
+        }
         User user = userSpaceRole.getUser();
-        user.removeSpaceWithRole(userSpaceRole.getSpace(), userSpaceRole.getRoleKey());
-        // dao.storeUser(user);
-        dao.removeUserSpaceRole(userSpaceRole);
+        if (user != null) {
+            // remove exactly this row from the in-memory collection: UserSpaceRole
+            // equals() only compares user+space+roleKey, so a plain remove() could
+            // drop a different row (e.g. one inherited from a group) while the
+            // database row we delete below is the manually granted one
+            java.util.Iterator<UserSpaceRole> it = user.getUserSpaceRoles().iterator();
+            while (it.hasNext()) {
+                if (it.next().getId() == userSpaceRole.getId()) {
+                    it.remove();
+                    break;
+                }
+            }
+        }
+        // bulk delete: a plain delete() conflicts with User.userSpaceRoles (cascade=all)
+        dao.deleteUserSpaceRoleById(userSpaceRole.getId());
     }
 
     public UserSpaceRole loadUserSpaceRole(long id) {
@@ -645,6 +668,7 @@ public class JtracImpl implements Jtrac {
     //======================== user groups ==================================
 
     public void storeUserGroup(UserGroup userGroup) {
+        assertSuperUser("storeUserGroup");
         UserGroup merged = dao.storeUserGroup(userGroup);
         if (userGroup.getId() == 0 && merged != null) {
             userGroup.setId(merged.getId());
@@ -659,15 +683,167 @@ public class JtracImpl implements Jtrac {
     }
 
     public void removeUserGroup(UserGroup userGroup) {
+        assertSuperUser("removeUserGroup");
         // remove the roles this group generated before dropping the group itself
         for (UserSpaceRole usr : dao.findUserSpaceRolesByGroup(userGroup.getId())) {
-            dao.removeUserSpaceRole(usr);
+            dao.deleteUserSpaceRoleById(usr.getId());
         }
         dao.removeUserGroup(userGroup);
     }
 
     public List<UserGroup> findAllUserGroups() {
         return dao.findAllUserGroups();
+    }
+
+    //-------------------------------------------------------------------------
+    // the wicket pages hold on to a serialized group object across requests,
+    // which is detached and ages quickly. every screen action therefore goes
+    // through one of the small service methods below: they reload the group by
+    // id, apply exactly one change, persist, flush and re-sync the inherited
+    // roles. no stale object ever reaches hibernate.
+    //
+    // every one of these methods is a write path for access rights, so each
+    // starts with assertSuperUser(). the admin screens also guard their
+    // constructors, but a url alone must never be enough.
+    //-------------------------------------------------------------------------
+
+    /**
+     * only a super user may change user groups: a group carries space roles, so
+     * whoever can edit a group can grant himself ADMIN on any space
+     */
+    private void assertSuperUser(String operation) {
+        User current = null;
+        try {
+            current = info.jtrac.wicket.JtracSession.get().getUser();
+        } catch (Exception e) {
+            // no wicket session bound to this thread
+        }
+        if (current == null || !current.isSuperUser()) {
+            logger.warn("blocked user group operation '" + operation + "' for "
+                    + (current == null ? "an unknown principal" : "user " + current.getLoginName()));
+            throw new SecurityException("only a super user may manage user groups");
+        }
+    }
+
+    public long storeNewUserGroup(String name, String description, String ldapGroupName, boolean active) {
+        return storeNewUserGroup(name, description, ldapGroupName, active, new ArrayList<String>());
+    }
+
+    public long storeNewUserGroup(String name, String description, String ldapGroupName, boolean active,
+            List<String> spaceRoleKeys) {
+        assertSuperUser("storeNewUserGroup");
+        UserGroup group = new UserGroup();
+        group.setName(name);
+        group.setDescription(description);
+        group.setLdapGroupName(ldapGroupName);
+        group.setActive(active);
+        for (String token : spaceRoleKeys) {
+            int pos = token == null ? -1 : token.indexOf(':');
+            if (pos <= 0) {
+                continue;
+            }
+            try {
+                long spaceId = Long.parseLong(token.substring(0, pos));
+                Space space = dao.loadSpace(spaceId);
+                if (space != null) {
+                    group.addSpaceRole(space, token.substring(pos + 1));
+                }
+            } catch (NumberFormatException e) {
+                logger.warn("ignoring malformed space:role token '" + token + "'");
+            }
+        }
+        // merge() returns the managed copy, the instance created here keeps id 0
+        UserGroup merged = dao.storeUserGroup(group);
+        return merged == null ? 0 : merged.getId();
+    }
+
+    public void updateUserGroup(long groupId, String name, String description, String ldapGroupName, boolean active) {
+        assertSuperUser("updateUserGroup");
+        UserGroup group = dao.loadUserGroup(groupId);
+        if (group == null) {
+            return;
+        }
+        group.setName(name);
+        group.setDescription(description);
+        group.setLdapGroupName(ldapGroupName);
+        group.setActive(active);
+        dao.storeUserGroup(group);
+        syncUserGroup(group);
+    }
+
+    public void storeUserGroupMember(long groupId, long userId) {
+        assertSuperUser("storeUserGroupMember");
+        UserGroup group = dao.loadUserGroup(groupId);
+        if (group == null) {
+            return;
+        }
+        User user = dao.loadUser(userId);
+        if (user == null) {
+            return;
+        }
+        group.addMember(user);
+        dao.storeUserGroup(group);
+        syncUserGroup(group);
+    }
+
+    public void removeUserGroupMember(long groupId, long userId) {
+        assertSuperUser("removeUserGroupMember");
+        UserGroup group = dao.loadUserGroup(groupId);
+        if (group == null) {
+            return;
+        }
+        group.removeMember(userId);
+        dao.storeUserGroup(group);
+        syncUserGroup(group);
+    }
+
+    public void storeUserGroupSpaceRoles(long groupId, long spaceId, List<String> roleKeys) {
+        assertSuperUser("storeUserGroupSpaceRoles");
+        UserGroup group = dao.loadUserGroup(groupId);
+        Space space = dao.loadSpace(spaceId);
+        if (group == null || space == null) {
+            return;
+        }
+        // only roles the space itself declares may be inherited, otherwise a typo
+        // (or a crafted request) would write a row that grants nothing but looks
+        // like a grant in the admin screens
+        List<String> validRoles = space.getMetadata() == null
+                ? new ArrayList<String>()
+                : new ArrayList<String>(space.getMetadata().getAllRoleKeys());
+        for (String roleKey : roleKeys) {
+            if (roleKey == null || !validRoles.contains(roleKey)) {
+                logger.warn("ignoring unknown role '" + roleKey + "' for space id=" + spaceId);
+                continue;
+            }
+            group.addSpaceRole(space, roleKey);
+        }
+        dao.storeUserGroup(group);
+        syncUserGroup(group);
+    }
+
+    public void removeUserGroupSpaceRole(long groupId, long spaceId, String roleKey) {
+        assertSuperUser("removeUserGroupSpaceRole");
+        UserGroup group = dao.loadUserGroup(groupId);
+        if (group == null) {
+            return;
+        }
+        GroupSpaceRole found = null;
+        for (GroupSpaceRole gsr : group.getSpaceRoles()) {
+            if (gsr.matches(spaceId, roleKey)) {
+                found = gsr;
+                break;
+            }
+        }
+        if (found == null) {
+            return;
+        }
+        group.getSpaceRoles().remove(found);
+        // the collection is mapped cascade="all-delete-orphan", so dropping the
+        // row from the set and flushing is the correct way: doing a database
+        // delete by hand as well makes hibernate try to delete the same row again
+        // on flush (StaleStateException, "row count expected 1 actual 0")
+        dao.storeUserGroup(group);
+        syncUserGroup(group);
     }
 
     public List<UserGroup> findUserGroupsForUser(long userId) {
@@ -691,11 +867,18 @@ public class JtracImpl implements Jtrac {
             return 0;
         }
         List<User> members = dao.findUsersForGroup(group.getId());
-        List<GroupSpaceRole> wanted = group.getSpaceRolesSorted();
+        // a switched-off group grants nothing, members keep only manual roles
+        List<GroupSpaceRole> wanted = group.isActive()
+                ? group.getSpaceRolesSorted()
+                : new ArrayList<GroupSpaceRole>();
         List<UserSpaceRole> existing = dao.findUserSpaceRolesByGroup(group.getId());
-        logger.info("sync group id=" + group.getId() + " members=" + members.size()
-                + " wantedRoles=" + wanted.size() + " existingRows=" + existing.size());
-        int changed = 0;
+
+        // pass 1: drop the rows this group created that no longer match, and keep
+        // the keys that survive so that pass 2 does not have to look at stale
+        // in memory collections (a user object fetched here has its role
+        // collection lazily loaded, it must not drive the decision)
+        Set<String> kept = new HashSet<String>();
+        int removed = 0;
         for (UserSpaceRole usr : existing) {
             boolean keep = false;
             if (usr.getUser() != null && usr.getSpace() != null) {
@@ -715,19 +898,37 @@ public class JtracImpl implements Jtrac {
                     }
                 }
             }
-            if (!keep) {
-                dao.removeUserSpaceRole(usr);
-                changed++;
+            if (keep) {
+                kept.add(key(usr.getUser().getId(), usr.getSpace().getId(), usr.getRoleKey()));
+            } else {
+                dao.deleteUserSpaceRoleById(usr.getId());
+                removed++;
             }
         }
+
+        // pass 2: give every member every wanted role, reading the user's roles
+        // fresh from the database so a manual grant is never duplicated and a
+        // row just deleted above can be created again
+        int added = 0;
         for (User member : members) {
+            List<UserSpaceRole> current = dao.findSpaceRolesForUser(member.getId());
             for (GroupSpaceRole gsr : wanted) {
+                long spaceId = gsr.getSpace().getId();
+                if (kept.contains(key(member.getId(), spaceId, gsr.getRoleKey()))) {
+                    continue;
+                }
                 boolean exists = false;
-                for (UserSpaceRole usr : member.getUserSpaceRoles()) {
+                for (UserSpaceRole usr : current) {
                     Space s = usr.getSpace();
-                    if (s != null && s.getId() == gsr.getSpace().getId() && gsr.getRoleKey().equals(usr.getRoleKey())) {
-                        exists = true;
-                        break;
+                    if (s != null && s.getId() == spaceId && gsr.getRoleKey().equals(usr.getRoleKey())) {
+                        // a row granted by hand (no group) is respected, a row from
+                        // another group is not: that other group can be switched off
+                        // at any time and would then take this role away with it
+                        long owner = usr.getGroup() == null ? 0L : usr.getGroup().getId();
+                        if (owner == 0L || owner == group.getId()) {
+                            exists = true;
+                            break;
+                        }
                     }
                 }
                 if (!exists) {
@@ -736,11 +937,19 @@ public class JtracImpl implements Jtrac {
                     // the user side collection is mapped inverse, so the row has to be
                     // written from the owning side (user_space_roles itself)
                     dao.storeUserSpaceRole(usr);
-                    changed++;
+                    added++;
                 }
             }
         }
-        return changed;
+        logger.info("sync group id=" + group.getId() + " name=" + group.getName()
+                + " active=" + group.isActive() + " members=" + members.size()
+                + " wantedRoles=" + wanted.size() + " existingRows=" + existing.size()
+                + " removed=" + removed + " added=" + added);
+        return added + removed;
+    }
+
+    private static String key(long userId, long spaceId, String roleKey) {
+        return userId + "/" + spaceId + "/" + roleKey;
     }
 
     //==========================================================================

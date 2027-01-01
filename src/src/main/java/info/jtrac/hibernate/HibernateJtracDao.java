@@ -611,6 +611,23 @@ public class HibernateJtracDao extends HibernateDaoSupport implements JtracDao {
         getHibernateTemplate().delete(userGroup);
     }
 
+    public void removeGroupSpaceRole(GroupSpaceRole groupSpaceRole) {
+        // a plain delete() throws ObjectDeletedException: the mapping of
+        // UserGroup.spaceRoles is cascade="all-delete-orphan" (eager), so a row
+        // removed that way is still reachable from the collection of the copy
+        // hibernate holds. removing the row by a bulk statement keeps the session
+        // out of the decision, which is exactly what the admin screens want.
+        getHibernateTemplate().bulkUpdate("delete from GroupSpaceRole where id = ?",
+                new Object[]{Long.valueOf(groupSpaceRole.getId())});
+    }
+
+    public void deleteUserSpaceRoleById(final long id) {
+        // same reasoning as above, plus the User.userSpaceRoles collection is
+        // cascade="all" and still points at the row we are dropping
+        getHibernateTemplate().bulkUpdate("delete from UserSpaceRole where id = ?",
+                new Object[]{Long.valueOf(id)});
+    }
+
     public List<UserGroup> findAllUserGroups() {
         return getHibernateTemplate().find("from UserGroup g order by g.name");
     }

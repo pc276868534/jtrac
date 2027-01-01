@@ -34,9 +34,22 @@ public class RoleDeAllocatePanel extends BasePanel {
             protected void populateItem(ListItem roleKeyItem) {
                 final UserSpaceRole usr = (UserSpaceRole) roleKeyItem.getModelObject();
                 roleKeyItem.add(new Label("roleKey", usr.getRoleKey()));
+                // a role that came in through a user group is not an individual
+                // grant any more: show where it comes from and do not allow a
+                // single-row delete here, the group screen owns it
+                String groupName = "";
+                if (usr.isFromGroup() && usr.getGroup() != null) {
+                    groupName = " (" + localize("role.fromGroup", usr.getGroup().getName()) + ")";
+                }
+                roleKeyItem.add(new Label("groupName", groupName));
                 Button deallocate = new Button("deallocate") {
                     @Override
                     public void onSubmit() {
+                        if (usr.isFromGroup()) {
+                            // safety net, the button is not rendered in this case anyway
+                            error(localize("role.fromGroup.notRemovable", usr.getGroup() == null ? "" : usr.getGroup().getName()));
+                            return;
+                        }
                         // avoid lazy loading problem
                         UserSpaceRole temp = getJtrac().loadUserSpaceRole(usr.getId());
                         if(temp == null) {
@@ -55,6 +68,9 @@ public class RoleDeAllocatePanel extends BasePanel {
                         }                        
                     }                   
                 };
+                if (usr.isFromGroup()) {
+                    deallocate.setVisible(false);
+                }
                 // make it impossible to remove the first user ensuring there is always an admin
                 if(usr.isSuperUser() && usr.getUser().getId() == 1) {
                     deallocate.setVisible(false);

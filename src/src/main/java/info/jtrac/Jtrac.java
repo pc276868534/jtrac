@@ -105,6 +105,13 @@ public interface Jtrac extends UserDetailsService {
     List<UserGroup> findAllUserGroups();
     List<UserGroup> findUserGroupsForUser(long userId);
     int syncUserGroup(UserGroup userGroup);
+    long storeNewUserGroup(String name, String description, String ldapGroupName, boolean active);
+    long storeNewUserGroup(String name, String description, String ldapGroupName, boolean active, List<String> spaceRoleKeys);
+    void updateUserGroup(long groupId, String name, String description, String ldapGroupName, boolean active);
+    void storeUserGroupMember(long groupId, long userId);
+    void removeUserGroupMember(long groupId, long userId);
+    void storeUserGroupSpaceRoles(long groupId, long spaceId, List<String> roleKeys);
+    void removeUserGroupSpaceRole(long groupId, long spaceId, String roleKey);
     //========================================================
     void storeMetadata(Metadata metadata);
     Metadata loadMetadata(long id);

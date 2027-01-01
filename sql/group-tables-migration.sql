@@ -18,7 +18,7 @@ create table if not exists user_groups (
   version int(11) not null default 0,
   name varchar(50) not null,
   description text,
-  ldap_group_name varchar(100) default null,
+  ldap_group_name varchar(500) default null,
   is_active bit(1) not null default b'1',
   primary key (id),
   unique key uk_user_groups_name (name)
@@ -44,3 +44,10 @@ create table if not exists group_space_roles (
 -- 由组功能物化出来的 user_space_roles 行带 group_id 标记（手工授权恒为 NULL）
 -- 注：MySQL 5.x 的 add column 不支持 if not exists；若该列已存在请跳过这一行。
 alter table user_space_roles add column group_id bigint(20) default null;
+
+-- ---------------------------------------------------------------------------
+-- 已经建过表的老库，还要加宽 ldap_group_name 才能存多个 LDAP 组名
+-- （Hibernate SchemaUpdate 只会建表，不会把已有列 100 改成 500）
+-- 重复执行无副作用。
+-- ---------------------------------------------------------------------------
+alter table user_groups modify column ldap_group_name varchar(500) default null;

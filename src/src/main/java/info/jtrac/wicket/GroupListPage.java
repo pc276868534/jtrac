@@ -17,6 +17,7 @@
 package info.jtrac.wicket;
 
 import info.jtrac.domain.UserGroup;
+import org.apache.wicket.RestartResponseAtInterceptPageException;
 import org.apache.wicket.behavior.SimpleAttributeModifier;
 import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.link.Link;
@@ -31,6 +32,11 @@ import org.apache.wicket.model.LoadableDetachableModel;
 public class GroupListPage extends BasePage {
 
     public GroupListPage() {
+
+        // hiding the menu entry is not authorization: the page url can be typed
+        if (!getPrincipal().isSuperUser()) {
+            throw new RestartResponseAtInterceptPageException(ErrorPage.class);
+        }
 
         setVersioned(false);
 
@@ -61,6 +67,8 @@ public class GroupListPage extends BasePage {
                 listItem.add(new Label("ldapGroupName", ldapName == null ? "" : ldapName));
                 String desc = group.getDescription();
                 listItem.add(new Label("description", desc == null ? "" : desc));
+                listItem.add(new Label("memberCount", String.valueOf(group.getMembers().size())));
+                listItem.add(new Label("roleCount", String.valueOf(group.getSpaceRoles().size())));
                 listItem.add(new Label("active", group.isActive() ? "Y" : "N"));
                 listItem.add(new Link("edit") {
                     public void onClick() {

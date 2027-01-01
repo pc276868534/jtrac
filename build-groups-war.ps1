@@ -34,6 +34,22 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Step "解包基准 war：$BaseWar"
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $BaseWar), $warDir)
 
+# ---- 0b. 事务白名单补丁 ----
+# JTrac 的事务属性只让 store*/update*/remove*/bulkUpdate* 开写，其余是只读。
+# 组同步 syncUserGroup 目前只从内部调用（不经过 AOP 代理），但将来 LDAP 同步或
+# 运维脚本从外部调用就会撞 "read-only mode"。这里把配置补上，避免以后再踩。
+$acFile = Join-Path $warDir "WEB-INF\applicationContext.xml"
+if (Test-Path -LiteralPath $acFile) {
+    $ac = [IO.File]::ReadAllText($acFile)
+    if ($ac -notmatch 'key="sync\*"') {
+        $ac = $ac -replace '(<prop key="bulkUpdate\*">[^<]*</prop>)', "`$1`r`n                    <prop key=`"sync*`">PROPAGATION_REQUIRED</prop>"
+        [IO.File]::WriteAllText($acFile, $ac, (New-Object Text.UTF8Encoding($false)))
+        Write-Host "    已补事务白名单：sync* -> PROPAGATION_REQUIRED"
+    } else {
+        Write-Host "    事务白名单已含 sync*，跳过"
+    }
+}
+
 # ---- 1. 编译 ----
 Step "编译源码（--release 8）"
 $jars = (Get-ChildItem (Join-Path $warDir "WEB-INF\lib") -Filter *.jar).FullName

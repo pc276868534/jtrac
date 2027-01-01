@@ -17,7 +17,6 @@
 package info.jtrac.wicket;
 
 import info.jtrac.domain.GroupSpaceRole;
-import info.jtrac.domain.Role;
 import info.jtrac.domain.Space;
 import info.jtrac.domain.User;
 import info.jtrac.domain.UserGroup;
@@ -46,43 +45,105 @@ import org.apache.wicket.model.PropertyModel;
  * create / edit a user group: name, optional LDAP group name, members and the
  * (space, role) pairs that members of this group inherit.
  *
- * Everything is edited in memory and written to the database when Save is
- * pressed, which keeps the number of database round trips at one per screen.
+ * The page object survives between requests and its UserGroup instance becomes
+ * detached as soon as the request that loaded it finishes, so this screen never
+ * writes that instance back. every button calls a small service method with the
+ * group id instead, which reloads the group, applies one change and re-syncs the
+ * inherited roles. the instance held here is only used to render the screen.
  */
 public class GroupFormPage extends BasePage {
 
     private long groupId;
     private UserGroup group;
 
+    private String name;
+    private String description;
+    private String ldapGroupName;
+    private boolean active = true;
+
     private User selectedMember;
     private Space selectedSpace;
 
     private RoleAllocatePanel roleAllocatePanel;
     private Button addRolesButton;
-    private ListView roleListView;
 
     public GroupFormPage() {
         this(0);
     }
 
     public GroupFormPage(long groupId) {
+        // hiding the menu entry is not authorization: the page url can be typed
+        if (!getPrincipal().isSuperUser()) {
+            throw new org.apache.wicket.RestartResponseAtInterceptPageException(ErrorPage.class);
+        }
         setVersioned(false);
         this.groupId = groupId;
         this.group = groupId == 0 ? new UserGroup() : getJtrac().loadUserGroup(groupId);
         if (this.group == null) {
             this.group = new UserGroup();
+            this.groupId = 0;
+        } else {
+            this.name = this.group.getName();
+            this.description = this.group.getDescription();
+            this.ldapGroupName = this.group.getLdapGroupName();
+            this.active = this.group.isActive();
         }
         add(new GroupForm("form"));
     }
 
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getLdapGroupName() {
+        return ldapGroupName;
+    }
+
+    public void setLdapGroupName(String ldapGroupName) {
+        this.ldapGroupName = ldapGroupName;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public User getSelectedMember() {
+        return selectedMember;
+    }
+
+    public void setSelectedMember(User selectedMember) {
+        this.selectedMember = selectedMember;
+    }
+
+    public Space getSelectedSpace() {
+        return selectedSpace;
+    }
+
+    public void setSelectedSpace(Space selectedSpace) {
+        this.selectedSpace = selectedSpace;
+    }
+
     /**
-     * every add / remove is written straight through and the screen is rebuilt
-     * from the database, so nothing the user clicks can be lost by navigating
-     * away and no hidden page state has to be carried around
+     * re-render this screen from the database after a change
      */
-    private void persistAndReload() {
-        getJtrac().storeUserGroup(group);
-        setResponsePage(new GroupFormPage(group.getId()));
+    private void reload() {
+        setResponsePage(new GroupFormPage(groupId));
     }
 
     private class GroupForm extends Form {
@@ -93,10 +154,13 @@ public class GroupFormPage extends BasePage {
 
             add(new FeedbackPanel("feedback"));
 
-            add(new TextField("name", new PropertyModel(group, "name")));
-            add(new TextField("description", new PropertyModel(group, "description")));
-            add(new TextField("ldapGroupName", new PropertyModel(group, "ldapGroupName")));
-            add(new CheckBox("active", new PropertyModel(group, "active")));
+            TextField nameField = new TextField("name", new PropertyModel(GroupFormPage.this, "name"));
+            // user_groups.name is varchar(50) unique, keep the browser from sending more
+            nameField.add(new SimpleAttributeModifier("maxlength", "50"));
+            add(nameField);
+            add(new TextField("description", new PropertyModel(GroupFormPage.this, "description")));
+            add(new TextField("ldapGroupName", new PropertyModel(GroupFormPage.this, "ldapGroupName")));
+            add(new CheckBox("active", new PropertyModel(GroupFormPage.this, "active")));
 
             //================ members ==================================
 
@@ -129,13 +193,14 @@ public class GroupFormPage extends BasePage {
                     if (selectedMember == null) {
                         return;
                     }
-                    if (group.getId() == 0) {
+                    if (groupId == 0) {
                         error(localize("group_form.saveFirst"));
                         return;
                     }
-                    group.addMember(selectedMember);
+                    long userId = selectedMember.getId();
                     selectedMember = null;
-                    persistAndReload();
+                    getJtrac().storeUserGroupMember(groupId, userId);
+                    reload();
                 }
             });
 
@@ -153,8 +218,8 @@ public class GroupFormPage extends BasePage {
                     listItem.add(new Label("loginName", user.getLoginName()));
                     listItem.add(new Link("remove") {
                         public void onClick() {
-                            group.removeMember(user.getId());
-                            persistAndReload();
+                            getJtrac().removeUserGroupMember(groupId, user.getId());
+                            reload();
                         }
                     });
                 }
@@ -207,20 +272,20 @@ public class GroupFormPage extends BasePage {
                     if (roleKeys.isEmpty()) {
                         return;
                     }
-                    Space temp = getJtrac().loadSpace(selectedSpace.getId());
-                    for (String roleKey : roleKeys) {
-                        group.addSpaceRole(temp, roleKey);
+                    if (groupId == 0) {
+                        error(localize("group_form.saveFirst"));
+                        return;
                     }
-                    roleAllocatePanel.setChoices(new ArrayList<String>());
-                    selectedSpace = null;
-                    persistAndReload();
+                    long spaceId = selectedSpace.getId();
+                    getJtrac().storeUserGroupSpaceRoles(groupId, spaceId, roleKeys);
+                    reload();
                 }
             };
             addRolesButton.setOutputMarkupId(true);
             addRolesButton.setEnabled(false);
             add(addRolesButton);
 
-            roleListView = new ListView("spaceRoles", new AbstractReadOnlyModel() {
+            add(new ListView("spaceRoles", new AbstractReadOnlyModel() {
                 public Object getObject() {
                     return group.getSpaceRolesSorted();
                 }
@@ -234,27 +299,39 @@ public class GroupFormPage extends BasePage {
                     listItem.add(new Label("roleKey", gsr.getRoleKey()));
                     listItem.add(new Link("remove") {
                         public void onClick() {
-                            group.removeSpaceRole(gsr.getSpace().getId(), gsr.getRoleKey());
-                            persistAndReload();
+                            getJtrac().removeUserGroupSpaceRole(groupId, gsr.getSpace().getId(), gsr.getRoleKey());
+                            reload();
                         }
                     });
                 }
-            };
-            add(roleListView);
+            });
 
             //================ save / cancel =============================
 
             add(new Button("save") {
                 public void onSubmit() {
-                    String name = group.getName();
-                    if (name == null || name.trim().length() == 0) {
+                    String newName = name == null ? null : name.trim();
+                    if (newName == null || newName.length() == 0) {
                         error(localize("group_form.nameRequired"));
                         return;
                     }
-                    group.setName(name.trim());
-                    getJtrac().storeUserGroup(group);
-                    info(localize("group_form.saved"));
-                    setResponsePage(new GroupFormPage(group.getId()));
+                    if (groupId == 0) {
+                        try {
+                            setResponsePage(new GroupFormPage(
+                                    getJtrac().storeNewUserGroup(newName, description, ldapGroupName, active)));
+                        } catch (Exception e) {
+                            error(localize("group_form.saveFailed"));
+                        }
+                    } else {
+                        try {
+                            getJtrac().updateUserGroup(groupId, newName, description, ldapGroupName, active);
+                            info(localize("group_form.saved"));
+                            setResponsePage(new GroupFormPage(groupId));
+                        } catch (Exception e) {
+                            // most likely the unique group name is already taken
+                            error(localize("group_form.saveFailed"));
+                        }
+                    }
                 }
             });
 
@@ -267,8 +344,10 @@ public class GroupFormPage extends BasePage {
         }
 
         private void initRoleChoices(Space space) {
-            List<String> list = space.getMetadata().getAllRoleKeys();
-            list.remove(Role.ROLE_GUEST);
+            // every role the space knows can be pre-set here, including GUEST
+            // (read only) and ADMIN (space administrator); a group is exactly the
+            // place where such a bundle is defined once and inherited by members
+            List<String> list = new ArrayList<String>(space.getMetadata().getAllRoleKeys());
             roleAllocatePanel.setChoices(list);
             addRolesButton.setEnabled(true);
         }

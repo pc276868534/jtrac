@@ -43,6 +43,32 @@
                         </td>
                     </tr>
                 </table>
+                <span wicket:id="groupsBox">
+                    <p/>
+                    <div class="heading">
+                        <wicket:message key="user_allocate_space.groups"/>
+                    </div>
+                    <table class="jtrac">
+                        <tr>
+                            <th><wicket:message key="user_allocate_space.group"/></th>
+                            <th><wicket:message key="user_allocate_space.groupRoles"/></th>
+                            <th><wicket:message key="user_allocate_space.groupRemove"/></th>
+                        </tr>
+                        <tr wicket:id="groups">
+                            <td><span wicket:id="groupName"></span></td>
+                            <td><span wicket:id="groupRoles"></span></td>
+                            <td align="center">
+                                <a href="#" wicket:id="removeGroup"><wicket:message key="user_allocate_space.groupRemove"/></a>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td colspan="3">
+                                <select wicket:id="groupChoice"></select>
+                                <input type="submit" wicket:id="joinGroup" wicket:message="value:user_allocate_space.groupJoin"/>
+                            </td>
+                        </tr>
+                    </table>
+                </span>
                 <span class="info" wicket:id="makeAdmin">
                     <p/>
                     <wicket:message key="user_allocate_space.makeUserAdmin"/>

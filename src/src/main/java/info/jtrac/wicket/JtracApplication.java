@@ -200,6 +200,12 @@ public class JtracApplication extends WebApplication {
                     public boolean isInstantiationAuthorized(Class clazz) {
                         if (BasePage.class.isAssignableFrom(clazz)) {
                             if (JtracSession.get().isAuthenticated()) {
+                                if (requiresSuperUser(clazz) && !JtracSession.get().getUser().isSuperUser()) {
+                                    // a user group carries space roles, so being able to open
+                                    // these pages means being able to grant yourself any role
+                                    logger.warn("blocked non super user request for " + clazz.getName());
+                                    throw new RestartResponseAtInterceptPageException(ErrorPage.class);
+                                }
                                 return true;
                             }
                             if (jtracCasProxyTicketValidator != null) {
@@ -334,6 +340,16 @@ public class JtracApplication extends WebApplication {
      */
     public Class<? extends Page> getHomePage() {
         return DashboardPage.class;
+    }
+
+    /**
+     * pages that change access rights are reserved for the super user: a user
+     * group is a bundle of (space, role) pairs, so editing one is equivalent to
+     * granting roles, and the menu entry being hidden proves nothing
+     */
+    private boolean requiresSuperUser(Class clazz) {
+        return GroupListPage.class.isAssignableFrom(clazz)
+                || GroupFormPage.class.isAssignableFrom(clazz);
     }
     
     /**

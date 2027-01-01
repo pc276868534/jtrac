@@ -177,6 +177,26 @@ public class UserGroup implements Serializable {
     public String getLdapGroupName() {
         return ldapGroupName;
     }
+
+    /**
+     * one JTrac group may be bound to more than one LDAP/AD group, the field
+     * holds a comma (or semicolon) separated list; this helper returns the
+     * individual names so the future LDAP sync does not have to parse the raw
+     * field itself
+     */
+    public List<String> getLdapGroupNames() {
+        List<String> names = new ArrayList<String>();
+        if (ldapGroupName == null) {
+            return names;
+        }
+        for (String part : ldapGroupName.split("[,;]")) {
+            String name = part.trim();
+            if (name.length() > 0) {
+                names.add(name);
+            }
+        }
+        return names;
+    }
     
     public void setLdapGroupName(String ldapGroupName) {
         this.ldapGroupName = ldapGroupName;

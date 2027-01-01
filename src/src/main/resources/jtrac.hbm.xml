@@ -193,7 +193,7 @@
         <version name="version" column="version"/>
         <property name="name" column="name" length="50" not-null="true" unique="true"/>
         <property name="description" column="description" type="text"/>
-        <property name="ldapGroupName" column="ldap_group_name" length="100"/>
+        <property name="ldapGroupName" column="ldap_group_name" length="500"/>
         <property name="active" column="is_active" type="boolean"/>
         <set name="members" table="group_members" cascade="save-update" lazy="false">
             <key column="group_id" foreign-key="none"/>
