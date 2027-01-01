@@ -181,7 +181,7 @@
         <many-to-one name="user" column="user_id"/>
         <many-to-one name="space" column="space_id"/>
         <property name="roleKey" column="role_key" not-null="true"/>
-        <many-to-one name="group" column="group_id"/>
+        <many-to-one name="group" column="group_id" foreign-key="none"/>
     </class>
 
     <!-- user groups: an administrative bundle of members plus (space, role) pairs -->
@@ -196,7 +196,7 @@
         <property name="ldapGroupName" column="ldap_group_name" length="100"/>
         <property name="active" column="is_active" type="boolean"/>
         <set name="members" table="group_members" cascade="save-update" lazy="false">
-            <key column="group_id"/>
+            <key column="group_id" foreign-key="none"/>
             <many-to-many class="User" column="user_id" foreign-key="none"/>
         </set>
         <set name="spaceRoles" cascade="all-delete-orphan" inverse="true" order-by="id" lazy="false">
@@ -209,7 +209,7 @@
         <id name="id" column="id">
             <generator class="native"/>
         </id>
-        <many-to-one name="group" column="group_id" not-null="true"/>
+        <many-to-one name="group" column="group_id" foreign-key="none" not-null="true"/>
         <many-to-one name="space" column="space_id" foreign-key="none" not-null="true"/>
         <property name="roleKey" column="role_key" length="50" not-null="true"/>
     </class>

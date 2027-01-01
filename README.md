@@ -19,7 +19,7 @@
   - 退出组、删映射时只删带该 `group_id` 标记的行
   - 手工授权（`group_id` 为 NULL）永远不受组影响
   - 用户手上已有的同 (空间,角色) 不会重复插入
-- 组表结构：`user_groups`、`group_members`、`group_space_roles`，以及 `user_space_roles` 新增可空列 `group_id`；由 JTrac 自带的 `SchemaUpdate` 启动时增量创建，不需要手工 DDL
+- 组表结构：`user_groups`、`group_members`、`group_space_roles`，以及 `user_space_roles` 新增可空列 `group_id`；全新库由 JTrac 自带的 `SchemaUpdate` 启动时增量创建，**老库（`users`/`spaces` 为 MyISAM）请先执行 `sql/group-tables-migration.sql`**，原因见下文"数据库说明"
 - 界面入口：`选项` → `管理用户组`（仅超级管理员可见），列表/新建/编辑/删除，风格与原版管理页一致
 
 界面上的每个"添加成员 / 添加空间角色 / 移除"都是**即时落库并重载页面**，不存在"改了没保存就丢"的状态。
@@ -46,6 +46,7 @@ src/                  JTrac 2.3.3 源码（含本 fork 的全部改动）
   src/main/resources/jtrac.hbm.xml                      改：三张新表 + user_space_roles.group_id
   src/main/resources/messages*.properties               改：组相关文案 + header.wiki
 build-groups-war.ps1  构建脚本：拿官方 2.3.3 war 当基准，替换 classes 后重新打包
+sql/group-tables-migration.sql  老库（MyISAM）升级时补建组表用的结构脚本（无数据）
 ```
 
 ## 构建
@@ -68,7 +69,21 @@ pwsh -File .\build-groups-war.ps1 `
 
 **本仓库不包含任何数据库内容**：没有 SQL dump、没有建库脚本、没有账号口令。
 
-JTrac 自带 `SchemaUpdate`，war 启动时会自动把缺失的表/列建出来，所以从旧库升级只需替换 war 后重启一次；`user_space_roles.group_id` 就是启动时自动加上的（日志里若出现一次 `Duplicate column name 'group_id'` 的 ERROR 属正常，说明列已存在）。
+JTrac 自带 `SchemaUpdate`，war 启动时会自动把缺失的表/列建出来。**全新库没问题；老库要留意下面这个坑**。
+
+### 老库（MyISAM）升级的坑 —— hut.2 修复
+
+`users`、`spaces` 在原始 JTrac 里是 MyISAM。Hibernate 给新表建外键时，凡是指向这两张表的外键都会失败（MyISAM 不支持外键），`SchemaUpdate` 只打印失败语句、不中断启动，结果就是"列加上了、表没建出来"，进组页面报 `Table 'jtrac.user_groups' doesn't exist`。
+
+hut.2 的处理：`jtrac.hbm.xml` 里所有涉及组的新关联一律声明 `foreign-key="none"`，让建表不依赖老库的表引擎；已经在跑的老库若已处于"列有、表无"的半状态，直接执行一次：
+
+```
+mysql -h<jtrac-mysql> -u<用户> -p <库名> < sql/group-tables-migration.sql
+```
+
+脚本是幂等的（`create table if not exists`），只建结构、不碰数据；`user_space_roles.group_id` 那句若该列已存在请跳过。
+
+日志里若出现一次 `Duplicate column name 'group_id'` 的 ERROR 属正常，说明列已存在。
 
 ## 已知限制
 

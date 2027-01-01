@@ -10,8 +10,9 @@ build/
 # provided dependency, take it from Maven Central (javax.servlet:javax.servlet-api:3.1.0)
 extra/*.jar
 
-# never commit database content or secrets
+# never commit database content or secrets (schema-only DDL is allowed, see sql/)
 *.sql
 *.dump
 *.properties.local
 jtrac.properties
+!sql/*.sql
