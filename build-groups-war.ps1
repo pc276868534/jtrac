@@ -34,7 +34,18 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Step "解包基准 war：$BaseWar"
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $BaseWar), $warDir)
 
-# ---- 0b. 事务白名单补丁 ----
+# ---- 0b. 覆盖 WEB-INF 下的 Spring 配置 ----
+# 脚本只替换 WEB-INF/classes，applicationContext*.xml 属于 WEB-INF 根目录，不覆盖
+# 的话源码里的改动（例如密码编码器）永远不会生效。
+$srcWebInf = Join-Path $root "$SourceDir\src\main\webapp\WEB-INF"
+if (Test-Path -LiteralPath $srcWebInf) {
+    Get-ChildItem -LiteralPath $srcWebInf -Filter 'applicationContext*.xml' | ForEach-Object {
+        Copy-Item $_.FullName (Join-Path $warDir "WEB-INF\$($_.Name)") -Force
+        Write-Host "    覆盖 WEB-INF/$($_.Name)"
+    }
+}
+
+# ---- 0c. 事务白名单补丁 ----
 # JTrac 的事务属性只让 store*/update*/remove*/bulkUpdate* 开写，其余是只读。
 # 组同步 syncUserGroup 目前只从内部调用（不经过 AOP 代理），但将来 LDAP 同步或
 # 运维脚本从外部调用就会撞 "read-only mode"。这里把配置补上，避免以后再踩。
@@ -99,6 +110,68 @@ Write-Host "    补回文件数：$restored"
 Step "写入 jtrac-version.properties"
 $ver = "version=$Version`ntimestamp=" + (Get-Date -Format 'yyyy-MM-dd HH:mm') + " CST`n"
 [IO.File]::WriteAllText((Join-Path $classesDir "jtrac-version.properties"), $ver, (New-Object Text.UTF8Encoding($false)))
+
+# ---- 4b. 语言包闸门 ----
+# 事故教训：messages_zh_CN.properties 一旦被截断，界面就退回英文，而且要到用户
+# 登录后才发现。这里在打包前做机器校验：能被 java.util.Properties 解析、键数
+# 不低于基线 95%、且必含 LDAP 配置页用到的键。任一不满足直接 exit 1。
+Step "校验语言包"
+$gateJava = Join-Path $root "extra\PropsGate.java"
+$gateSrc = @'
+import java.io.*;
+import java.util.*;
+
+public class PropsGate {
+    public static void main(String[] args) throws Exception {
+        // args: file=expectedMinKeys;...
+        boolean ok = true;
+        for (String arg : args) {
+            String[] parts = arg.split("=");
+            File f = new File(parts[0]);
+            int min = Integer.parseInt(parts[1]);
+            if (!f.exists()) {
+                System.out.println("FAIL missing file: " + f);
+                ok = false;
+                continue;
+            }
+            Properties p = new Properties();
+            InputStream in = new FileInputStream(f);
+            try {
+                p.load(new InputStreamReader(in, "UTF-8"));
+            } finally {
+                in.close();
+            }
+            int n = p.size();
+            if (n < min) {
+                System.out.println("FAIL " + f.getName() + " keys=" + n + " expected>=" + min);
+                ok = false;
+            } else {
+                System.out.println("ok   " + f.getName() + " keys=" + n);
+            }
+            if (f.getName().equals("messages_zh_CN.properties") && p.getProperty("config.ldap.mailKey") == null) {
+                System.out.println("FAIL " + f.getName() + " missing key config.ldap.mailKey");
+                ok = false;
+            }
+        }
+        if (!ok) {
+            System.out.println("LANGUAGE GATE FAILED");
+            System.exit(1);
+        }
+    }
+}
+'@
+New-Item -ItemType Directory -Force -Path (Join-Path $root "extra") | Out-Null
+Set-Content -LiteralPath $gateJava -Value $gateSrc -Encoding UTF8
+& javac -nowarn -d (Join-Path $root "extra") $gateJava
+if ($LASTEXITCODE -ne 0) { throw "语言包闸门编译失败" }
+$resDir = $classesDir
+$gateArgs = @(
+    ((Join-Path $resDir "messages.properties") + "=440"),
+    ((Join-Path $resDir "messages_en.properties") + "=400"),
+    ((Join-Path $resDir "messages_zh_CN.properties") + "=345")
+)
+& java -cp (Join-Path $root "extra") PropsGate @gateArgs
+if ($LASTEXITCODE -ne 0) { throw "语言包闸门未通过，已中止打包" }
 
 # ---- 5. 替换 classes 并重新打包 ----
 Step "替换 WEB-INF/classes 并打包"

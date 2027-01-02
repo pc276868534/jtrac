@@ -42,8 +42,12 @@ import info.jtrac.lucene.IndexSearcher;
 import info.jtrac.lucene.Indexer;
 import info.jtrac.mail.MailSender;
 import info.jtrac.util.AttachmentUtils;
+import info.jtrac.util.SaltedSha256PasswordEncoder;
 
 import java.io.File;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -151,10 +155,16 @@ public class JtracImpl implements Jtrac {
      * because it depends on the PasswordEncoder configured
      */
     public String generatePassword() {
-        byte[] ab = new byte[1];
-        Random r = new Random();
-        r.nextBytes(ab);
-        return passwordEncoder.encodePassword(new String(ab), null).substring(24);
+        // 12 characters from a secure random source, the old implementation
+        // derived the password from a timestamp seeded Random and from the md5 of
+        // a single byte, which is guessable
+        String alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        SecureRandom random = new SecureRandom();
+        StringBuilder sb = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) {
+            sb.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        }
+        return sb.toString();
     }
 
     /**
@@ -486,6 +496,7 @@ public class JtracImpl implements Jtrac {
     }
 
     public void storeUser(User user) {
+        assertCanManageUser(user, "storeUser");
         user.clearNonPersistentRoles();
         dao.storeUser(user);
     }
@@ -504,18 +515,40 @@ public class JtracImpl implements Jtrac {
     public void storeUser(User user, String password, boolean sendNotifications) {
         if (password == null) {
             password = generatePassword();
+        } else {
+            // setting a password is an administrative act, it must not be possible
+            // from an ordinary profile edit
+            assertSuperUser("storeUser.password");
         }
         user.setPassword(encodeClearText(password));
         storeUser(user);
+        if (user.getId() > 0) {
+            // an administrative password reset invalidates every remember me ticket
+            dao.removeRememberMeTokensForUser(user.getId());
+        }
         if(sendNotifications) {
             mailSender.sendUserPassword(user, password);
         }
     }
 
+    public void updateUserPasswordHash(long userId, String passwordHash) {
+        dao.updateUserPasswordHash(userId, passwordHash);
+    }
+
     public void removeUser(User user) {
+        assertSuperUser("removeUser");
         for(ItemUser iu : dao.findItemUsersByUser(user)) {
             dao.removeItemUser(iu);
         }
+        // the user is referenced from group_members (many-to-many, maintained from
+        // the group side) and from remember_me_tokens, neither is cleaned by the
+        // delete cascade, so remove those rows first or the groups keep showing a
+        // user that no longer exists
+        int groupRows = dao.bulkUpdateDeleteGroupMembersForUser(user);
+        if (groupRows > 0) {
+            logger.info("removed " + groupRows + " group membership row(s) of deleted user " + user.getLoginName());
+        }
+        dao.removeRememberMeTokensForUser(user.getId());
         dao.removeUser(user);
     }
 
@@ -723,17 +756,88 @@ public class JtracImpl implements Jtrac {
      * whoever can edit a group can grant himself ADMIN on any space
      */
     private void assertSuperUser(String operation) {
-        User current = null;
+        User current = currentUser();
+        if (current == null || !current.isSuperUser()) {
+            logger.warn("blocked operation '" + operation + "' for "
+                    + (current == null ? "an unknown principal" : "user " + current.getLoginName()));
+            throw new SecurityException("only a super user may perform this operation");
+        }
+    }
+
+    /**
+     * the calling principal, or null when there is no wicket session bound to
+     * this thread (startup, background tasks, tests)
+     */
+    private User currentUser() {
         try {
-            current = info.jtrac.wicket.JtracSession.get().getUser();
+            return info.jtrac.wicket.JtracSession.get().getUser();
         } catch (Exception e) {
             // no wicket session bound to this thread
+            return null;
         }
-        if (current == null || !current.isSuperUser()) {
-            logger.warn("blocked user group operation '" + operation + "' for "
-                    + (current == null ? "an unknown principal" : "user " + current.getLoginName()));
-            throw new SecurityException("only a super user may manage user groups");
+    }
+
+    /**
+     * user records may be created and maintained by the super user, by a space
+     * administrator (only for users that already share one of his spaces) and by
+     * a user editing his own profile. everything else is rejected, and setting a
+     * password is checked separately as a super user only operation
+     */
+    private void assertCanManageUser(User target, String operation) {
+        User current = currentUser();
+        if (current == null) {
+            logger.warn("blocked user write '" + operation + "' - no session");
+            throw new SecurityException("not authenticated");
         }
+        if (current.isSuperUser()) {
+            return;
+        }
+        if (target != null && target.getId() > 0 && target.getId() == current.getId()) {
+            // own profile
+            return;
+        }
+        if (isSpaceAdmin(current)) {
+            if (target == null || target.getId() == 0 || sharesManagedSpace(current, target)) {
+                return;
+            }
+        }
+        logger.warn("blocked user write '" + operation + "' by " + current.getLoginName());
+        throw new SecurityException("not allowed to manage this user");
+    }
+
+    /**
+     * spaces may be edited by the super user or by an administrator of that very
+     * space, never by somebody who has no role in it
+     */
+    private void assertCanManageSpace(Space space, String operation) {
+        User current = currentUser();
+        if (current == null) {
+            logger.warn("blocked space write '" + operation + "' - no session");
+            throw new SecurityException("not authenticated");
+        }
+        if (current.isSuperUser()) {
+            return;
+        }
+        if (space != null && space.getId() > 0 && current.isAdminForSpace(space.getId())) {
+            return;
+        }
+        logger.warn("blocked space write '" + operation + "' by " + current.getLoginName());
+        throw new SecurityException("not allowed to manage this space");
+    }
+
+    private boolean isSpaceAdmin(User user) {
+        return user.getSpacesWhereRoleIsAdmin() != null && user.getSpacesWhereRoleIsAdmin().size() > 0;
+    }
+
+    private boolean sharesManagedSpace(User current, User target) {
+        for (Space space : current.getSpacesWhereRoleIsAdmin()) {
+            for (UserSpaceRole role : dao.findUserRolesForSpace(space.getId())) {
+                if (role.getUser().getId() == target.getId()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public long storeNewUserGroup(String name, String description, String ldapGroupName, boolean active) {
@@ -978,6 +1082,7 @@ public class JtracImpl implements Jtrac {
     }
 
     public void storeSpace(Space space) {
+        assertCanManageSpace(space, "storeSpace");
         boolean newSpace = space.getId() == 0;
         dao.storeSpace(space);
         if(newSpace) {
@@ -1034,8 +1139,15 @@ public class JtracImpl implements Jtrac {
     }
 
     public void removeSpace(Space space) {
+        assertSuperUser("removeSpace");
         logger.info("proceeding to delete space: " + space);
         dao.bulkUpdateDeleteSpaceRole(space, null);
+        // group_space_roles is not an entity, so nothing cascades: the (group,
+        // space, role) rows have to go, or the groups keep a dangling space
+        int groupRoles = dao.bulkUpdateDeleteGroupSpaceRolesForSpace(space);
+        if (groupRoles > 0) {
+            logger.info("removed " + groupRoles + " user group space role row(s) of deleted space");
+        }
         dao.bulkUpdateDeleteItemsForSpace(space);
         dao.removeSpace(space);
         logger.info("successfully deleted space");
@@ -1052,6 +1164,86 @@ public class JtracImpl implements Jtrac {
     }
 
     //==========================================================================
+    // "remember me" tickets
+    //==========================================================================
+
+    /** how long a remember me ticket stays valid, 30 days */
+    private static final long REMEMBER_ME_VALIDITY_MILLIS = 30L * 24L * 60L * 60L * 1000L;
+
+    /**
+     * creates a ticket for the given login name and returns the raw token, which
+     * is what the browser cookie gets. only the sha-256 of the token is stored,
+     * so the value the database holds cannot be used to log in.
+     */
+    public String storeRememberMeToken(String loginName) {
+        if (loginName == null || loginName.trim().length() == 0) {
+            return null;
+        }
+        User user = loadUser(loginName.trim());
+        if (user == null) {
+            return null;
+        }
+        // housekeeping, cheap and keeps the table from growing forever
+        dao.bulkUpdateDeleteExpiredRememberMeTokens(new Date());
+        String rawToken = randomToken();
+        dao.storeRememberMeToken(user.getId(), sha256Hex(rawToken),
+                new Date(System.currentTimeMillis() + REMEMBER_ME_VALIDITY_MILLIS));
+        return rawToken;
+    }
+
+    public User loadUserForRememberMeToken(String rawToken) {
+        if (rawToken == null || rawToken.trim().length() == 0) {
+            return null;
+        }
+        long userId = dao.loadRememberMeTokenUserId(sha256Hex(rawToken.trim()));
+        if (userId <= 0) {
+            return null;
+        }
+        User user = dao.loadUser(userId);
+        if (user == null || user.isLocked()) {
+            dao.removeRememberMeToken(sha256Hex(rawToken.trim()));
+            return null;
+        }
+        return user;
+    }
+
+    public void removeRememberMeToken(String rawToken) {
+        if (rawToken == null || rawToken.trim().length() == 0) {
+            return;
+        }
+        dao.removeRememberMeToken(sha256Hex(rawToken.trim()));
+    }
+
+    public void removeRememberMeTokensForUser(String loginName) {
+        if (loginName == null || loginName.trim().length() == 0) {
+            return;
+        }
+        User user = loadUser(loginName.trim());
+        if (user != null) {
+            dao.removeRememberMeTokensForUser(user.getId());
+        }
+    }
+
+    private static String randomToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return SaltedSha256PasswordEncoder.toHex(bytes);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.reset();
+            digest.update(value.getBytes("UTF-8"));
+            return SaltedSha256PasswordEncoder.toHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException("UTF-8 not available", e);
+        }
+    }
+
+    //==========================================================================
 
     public Map<String, String> loadAllConfig() {
         List<Config> list = dao.findAllConfig();
@@ -1064,6 +1256,7 @@ public class JtracImpl implements Jtrac {
 
     // TODO must be some nice generic way to do this
     public void storeConfig(Config config) {
+        assertSuperUser("storeConfig");
         dao.storeConfig(config);
         if(config.isMailConfig()) {
             initMailSender(loadAllConfig());

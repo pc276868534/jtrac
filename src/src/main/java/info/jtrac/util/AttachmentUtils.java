@@ -33,8 +33,45 @@ public class AttachmentUtils {
         if (index == -1) {
             index = path.lastIndexOf('\\');
         }
-        return (index != -1 ? path.substring(index + 1) : path);
-    }   
+        return sanitizeFileName(index != -1 ? path.substring(index + 1) : path);
+    }
+
+    /**
+     * strips control characters and path separators from a user supplied file
+     * name. a raw file name ends up in the Content-Disposition header later, and
+     * a carriage return there is header injection (a second forged header)
+     */
+    public static String sanitizeFileName(String name) {
+        if (name == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '"') {
+                sb.append('_');
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * the file name as it may appear inside a quoted Content-Disposition
+     * parameter: plain ascii only, quotes and control characters removed, and a
+     * value that cannot be empty
+     */
+    public static String toAsciiHeaderFileName(String name) {
+        String clean = sanitizeFileName(name);
+        StringBuilder sb = new StringBuilder(clean.length());
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            sb.append(c > 0x20 && c < 0x7f ? c : '_');
+        }
+        String result = sb.toString().trim();
+        return result.length() == 0 ? "download" : result;
+    }
 
     public static File getFile (Attachment attachment, String jtracHome) {
         return new File(jtracHome + "/attachments/" + attachment.getFilePrefix() + "_" + attachment.getFileName());

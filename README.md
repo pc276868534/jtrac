@@ -6,7 +6,7 @@
 > 本仓库的全部改动集中在 `info.jtrac` 包内，见 `NOTICE`。
 > 如果你是来找原版 JTrac，请去上游站点；这里的代码只适合「想要用户组 + 目录账号打通」的场景。
 
-现成可部署的包：仓库根目录的 **`jtrac-groups-2.3.3-hut.12.war`**，丢进容器即可跑，无需编译。
+现成可部署的包：仓库根目录的 **`jtrac-groups-2.3.3-hut.13.war`**，丢进容器即可跑，无需编译。
 
 ---
 
@@ -90,7 +90,7 @@ mysql -h127.0.0.1 -P3306 -ujtrac -p jtrac < ../sql/setup.sql
 ### 方式 B：官方 war 丢进现成容器
 
 1. 准备一个支持 **Servlet 3.1（javax.servlet）** 的容器：Jetty 9.4.x、Tomcat 8.5/9（**不要**用 Tomcat 10+，那是 jakarta 包名，这个 war 会 404）
-2. 把 `jtrac-groups-2.3.3-hut.12.war` 改名为 `jtrac.war` 放进 `webapps/`
+2. 把 `jtrac-groups-2.3.3-hut.13.war` 改名为 `jtrac.war` 放进 `webapps/`
 3. 把 MySQL 驱动放进容器的公共 lib（Jetty `lib/ext`、Tomcat `lib/`）
 4. 准备 `jtrac.home`：给它一个目录，里面放 `jtrac.properties`；用 `-Djtrac.home=/path/to/home` 启动，或在 `WEB-INF/classes/jtrac-init.properties` 里写 `jtrac.home=...`，或在 `web.xml` 加同名 init-param
 5. 建库与账号（MySQL 5.7 / MariaDB 10.x 均可）：
@@ -102,7 +102,7 @@ GRANT ALL PRIVILEGES ON jtrac.* TO 'jtrac'@'%';
 ```
 
 6. 启动容器。JTrac 自带 `SchemaUpdate`，**空库会自动建全部表**，不需要手工导入任何 DDL
-7. 跑一次 `sql/setup.sql`（补齐组功能结构，并在 users 为空时建第一个管理员）：`mysql ... jtrac < sql/setup.sql`，然后 `admin` / `change-me-now` 登录并立即改口令。JTrac 用 MD5 存口令（32 位小写十六进制），所以 `MD5()` 直接可用；全局超级管理员 = `user_space_roles` 里 `space_id` 为 NULL 且 `role_key='ROLE_ADMIN'` 的那一行，空间内管理员则是 `space_id` 非空 + `role_key='ADMIN'`
+7. 跑一次 `sql/setup.sql`（补齐组功能结构（含 `remember_me_tokens` 票据表），并在 users 为空时建第一个管理员）：`mysql ... jtrac < sql/setup.sql`，然后 `admin` / `change-me-now` 登录并立即改口令。JTrac 用 MD5 存口令（32 位小写十六进制），所以 `MD5()` 直接可用；全局超级管理员 = `user_space_roles` 里 `space_id` 为 NULL 且 `role_key='ROLE_ADMIN'` 的那一行，空间内管理员则是 `space_id` 非空 + `role_key='ADMIN'`
 
 ### `jtrac.properties` 最小示例
 
@@ -135,9 +135,9 @@ ldap.activeDirectoryDomain=
 ```powershell
 pwsh -File .\build-groups-war.ps1 `
   -BaseWar  "D:\path\to\jtrac.war" `
-  -Version  "2.3.3-hut.11" `
+  -Version  "2.3.3-hut.13" `
   -WorkDir  "C:\jtrac-build\work" `
-  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.12.war"
+  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.13.war"
 ```
 
 脚本做四件事：解包基准 war → 用它 `WEB-INF/lib` 当 classpath 全量编译 `src`（`javac --release 8`）→ 拷贝模板与静态资源、补回源码树里缺的单个 class（`DiffMatchPatch$1`）→ 写 `jtrac-version.properties` 后重新打包。
@@ -203,7 +203,7 @@ src/                                JTrac 2.3.3 源码（含本 fork 全部改�
   src/main/resources/messages*.properties                   改：组与 LDAP 文案
 build-groups-war.ps1                构建脚本（基准 war + 重打包）
 sql/setup.sql                       唯一的安装脚本：建组功能结构 + 首次部署建模板管理员，幂等、无业务数据
-jtrac-groups-2.3.3-hut.12.war       现成可部署包
+jtrac-groups-2.3.3-hut.13.war       现成可部署包
 deploy/                             docker compose 与配置模板
 ```
 
@@ -225,6 +225,7 @@ deploy/                             docker compose 与配置模板
 | `2.3.3-hut.10` | 修复语言包被截断导致界面回落英文（zh_CN 原文逐字节还原） |
 | `2.3.3-hut.11` | 文档与交付整理：README 部署指南、docker compose、配置模板、示例地址脱敏；war 入仓 |
 | `2.3.3-hut.12` | 安装脚本合并为单个 `sql/setup.sql`（结构 + 模板管理员，幂等）；代码注释与文档里的内部空间名/账号示例全部脱敏 |
+| `2.3.3-hut.13` | 安全审计修复：记住我改为服务端随机票据（只存 SHA-256，单次使用 + 登录轮换，登出/改口令即作废）、口令由无盐 MD5 升级为加盐 SHA-256（旧哈希仍可登录，首次登录成功后自动改写）、登录后更换 session id、管理页与写操作加超管/空间管理员校验、Excel 导入页恢复 HTML 转义、附件下载文件名 CR/LF 净化且内联渲染仅限栅格图与纯文本、LDAP 登录名白名单 + 过滤器转义 + 单次登录配置改为不可变快照（并发串味修复）、同步姓名/邮箱按列宽截断、删除空间/用户时清理组关联行、普通成员移除组的参数顺序修正、构建脚本增加语言包闸门 |
 
 ### 几个踩过的 Hibernate 坑（改代码前先看）
 

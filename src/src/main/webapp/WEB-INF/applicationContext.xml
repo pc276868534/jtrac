@@ -8,8 +8,11 @@
     <bean class="info.jtrac.config.JtracConfigurer"/>
     
     <!-- this Acegi helper finds its way into our root Spring context 
-         because JtracImpl depends on it -->
-    <bean id="passwordEncoder" class="org.acegisecurity.providers.encoding.Md5PasswordEncoder"/>
+         because JtracImpl depends on it
+         hut.13: unsalted md5 replaced by a salted sha-256 encoder, which still
+         verifies legacy md5 hashes so existing users keep working; every hash is
+         rewritten in the new format on the next successful login -->
+    <bean id="passwordEncoder" class="info.jtrac.util.SaltedSha256PasswordEncoder"/>
     
     <!-- i18n message source -->
     <bean id="messageSource" class="org.springframework.context.support.ResourceBundleMessageSource">
@@ -39,6 +42,7 @@
                 <prop key="update*">PROPAGATION_REQUIRED</prop>
                 <prop key="remove*">PROPAGATION_REQUIRED</prop>
                 <prop key="bulkUpdate*">PROPAGATION_REQUIRED</prop>
+                <prop key="sync*">PROPAGATION_REQUIRED</prop>
                 <prop key="*">PROPAGATION_SUPPORTS,readOnly</prop>
             </props>
         </property>

@@ -311,7 +311,7 @@ public class ExcelImportPage extends BasePage {
                     Cell cell = (Cell) colItem.getModelObject();
                     Label label = new Label("cell", new PropertyModel(cell, "valueAsString"));
                     label.setRenderBodyOnly(true);
-                    label.setEscapeModelStrings(false);
+                    // hut.13: escaping stays on, an excel cell may contain html/script
                     colItem.add(label);
                 }
             });            

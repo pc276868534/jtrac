@@ -210,19 +210,30 @@ public class LoginPage extends WebPage {
                 
                 /*
                  * Set Remember me cookie if checkbox is checked on page.
+                 * the cookie carries an opaque random ticket, never the password
+                 * or anything derived from it, so a leaked cookie cannot be
+                 * replayed as a password
                  */
                 if(rememberMe) {
-                    Cookie cookie = new Cookie("jtrac", loginName + ":" + JtracApplication.get().getJtrac().encodeClearText(password));
-                    cookie.setMaxAge(30 * 24 * 60 * 60); // 30 days in seconds 
-                    String path = getWebRequestCycle().getWebRequest().getHttpServletRequest().getContextPath();
-                    cookie.setPath(path);
-                    getWebRequestCycle().getWebResponse().addCookie(cookie);
-                    logger.debug("remember me requested, cookie added, " + WebUtils.getDebugStringForCookie(cookie));
+                    String rawToken = JtracApplication.get().getJtrac().storeRememberMeToken(loginName.trim());
+                    if(rawToken != null) {
+                        Cookie cookie = new Cookie("jtrac", rawToken);
+                        cookie.setMaxAge(30 * 24 * 60 * 60); // 30 days in seconds
+                        String path = getWebRequestCycle().getWebRequest().getHttpServletRequest().getContextPath();
+                        cookie.setPath(path);
+                        cookie.setHttpOnly(true);
+                        getWebRequestCycle().getWebResponse().addCookie(cookie);
+                        logger.debug("remember me ticket created for '" + loginName + "'");
+                    }
                 }
                 
                 /*
-                 * Setup session with principal
+                 * Setup session with principal.
+                 * the session id is renewed before the principal is bound, so a
+                 * session id planted by an attacker before the login cannot be
+                 * used to take over the authenticated session
                  */
+                WebUtils.renewSessionId(getWebRequestCycle().getWebRequest().getHttpServletRequest());
                 JtracSession.get().setUser(user);
                 /*
                  * Proceed to bookmarkable page or default dashboard

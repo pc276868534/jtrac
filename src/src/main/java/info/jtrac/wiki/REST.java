@@ -60,18 +60,25 @@ public class REST extends HttpServlet {
 					json.put("error", "page "+page+" doesn't exist");
 				} else {
 					Long userId = getUserId(request);
-					switch (op) {
-						case "/watch":
-							addWatch(userId, page);
-							json.put("result", "watch");
-							break;
-						case "/unwatch":
-							removeWatch(userId, page);
-							json.put("result", "unwatch");
-							break;
-						default:
-							json.put("result", "error");
-							json.put("error", "op "+op+" ???");
+					if (userId == null) {
+						// hut.13: an unauthenticated request must not reach the watch
+						// policies, they would write a row with a null user
+						json.put("result", "error");
+						json.put("error", "not authenticated");
+					} else {
+						switch (op) {
+							case "/watch":
+								addWatch(userId, page);
+								json.put("result", "watch");
+								break;
+							case "/unwatch":
+								removeWatch(userId, page);
+								json.put("result", "unwatch");
+								break;
+							default:
+								json.put("result", "error");
+								json.put("error", "op "+op+" ???");
+						}
 					}
 				}
 			}

@@ -29,6 +29,7 @@ import info.jtrac.domain.ItemItem;
 import info.jtrac.domain.ItemSearch;
 import info.jtrac.domain.ItemUser;
 import info.jtrac.domain.Metadata;
+import info.jtrac.domain.RememberMeToken;
 import info.jtrac.domain.Role;
 import info.jtrac.domain.Space;
 import info.jtrac.domain.SpaceSequence;
@@ -42,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -304,6 +306,59 @@ public class HibernateJtracDao extends HibernateDaoSupport implements JtracDao {
 
     public User loadUser(long id) {
         return (User) getHibernateTemplate().get(User.class, id);
+    }
+
+    /**
+     * scalar update of the password column only, used to migrate an old md5
+     * hash to the salted sha-256 format the first time a user logs in
+     */
+    public int updateUserPasswordHash(final long userId, final String passwordHash) {
+        return getHibernateTemplate().bulkUpdate("update User u set u.password = ? where u.id = ?",
+                new Object[] {passwordHash, new Long(userId)});
+    }
+
+    //===========================================
+    // remember me tokens
+    //===========================================
+
+    public void storeRememberMeToken(long userId, String tokenHash, Date expires) {
+        RememberMeToken token = new RememberMeToken();
+        token.setUserId(userId);
+        token.setTokenHash(tokenHash);
+        token.setCreated(new Date());
+        token.setExpires(expires);
+        getHibernateTemplate().save(token);
+    }
+
+    public long loadRememberMeTokenUserId(String tokenHash) {
+        if (tokenHash == null || tokenHash.length() == 0) {
+            return 0;
+        }
+        List list = getHibernateTemplate().find(
+                "select token.userId from RememberMeToken token where token.tokenHash = ? and token.expires > ?",
+                new Object[] {tokenHash, new Date()});
+        if (list.isEmpty()) {
+            return 0;
+        }
+        return ((Long) list.get(0)).longValue();
+    }
+
+    public void removeRememberMeToken(String tokenHash) {
+        if (tokenHash == null || tokenHash.length() == 0) {
+            return;
+        }
+        getHibernateTemplate().bulkUpdate("delete RememberMeToken token where token.tokenHash = ?", tokenHash);
+    }
+
+    public void removeRememberMeTokensForUser(long userId) {
+        if (userId <= 0) {
+            return;
+        }
+        getHibernateTemplate().bulkUpdate("delete RememberMeToken token where token.userId = ?", new Long(userId));
+    }
+
+    public int bulkUpdateDeleteExpiredRememberMeTokens(Date now) {
+        return getHibernateTemplate().bulkUpdate("delete RememberMeToken token where token.expires <= ?", now);
     }
 
     public void removeUser(User user) {
@@ -577,6 +632,35 @@ public class HibernateJtracDao extends HibernateDaoSupport implements JtracDao {
         int itemCount = getHibernateTemplate().bulkUpdate("delete Item item where item.space.id = ?", space.getId());
         logger.debug("deleted " + itemCount + " records from items");
         return historyCount + itemItemCount + itemCount;
+    }
+
+    /**
+     * group_space_roles is a plain (group, space, role) association, there is no
+     * entity to cascade from, so the rows have to be deleted with sql. leaving
+     * them behind would point user groups at a deleted space id and every later
+     * group read would fail on the broken association
+     */
+    public int bulkUpdateDeleteGroupSpaceRolesForSpace(Space space) {
+        return (Integer) getHibernateTemplate().execute(new HibernateCallback() {
+            public Object doInHibernate(Session session) {
+                return new Integer(session.createSQLQuery("delete from group_space_roles where space_id = ?")
+                        .setLong(0, space.getId()).executeUpdate());
+            }
+        });
+    }
+
+    /**
+     * the group_members join table is maintained from the group side only, so a
+     * deleted user leaves membership rows behind (and group member lists keep
+     * showing a user that no longer exists)
+     */
+    public int bulkUpdateDeleteGroupMembersForUser(User user) {
+        return (Integer) getHibernateTemplate().execute(new HibernateCallback() {
+            public Object doInHibernate(Session session) {
+                return new Integer(session.createSQLQuery("delete from group_members where user_id = ?")
+                        .setLong(0, user.getId()).executeUpdate());
+            }
+        });
     }
 
     //==========================================================================

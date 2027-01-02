@@ -19,6 +19,7 @@ package info.jtrac.wicket;
 import info.jtrac.domain.Space;
 import info.jtrac.domain.State;
 import info.jtrac.domain.User;
+import info.jtrac.util.WebUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -125,9 +126,22 @@ public class HeaderPanel extends BasePanel {
             }); 
             add(new Link("logout") {
                 public void onClick() {                                        
+                    /*
+                     * drop the server side remember me ticket of this browser and
+                     * every other ticket of the user: clearing the cookie alone
+                     * would only hide it, the ticket would stay usable
+                     */
+                    String token = WebUtils.getCookieValue(getRequest(), "jtrac");
+                    if(token != null) {
+                        getJtrac().removeRememberMeToken(token);
+                    }
+                    if(user.getLoginName() != null) {
+                        getJtrac().removeRememberMeTokensForUser(user.getLoginName());
+                    }
                     Cookie cookie = new Cookie("jtrac", "");                    
                     String path = ((WebRequest) getRequest()).getHttpServletRequest().getContextPath();
                     cookie.setPath(path);                    
+                    cookie.setMaxAge(0);
                     ((WebResponse) getResponse()).clearCookie(cookie);                    
                     getSession().invalidate();
                     logger.debug("invalidated session and cleared cookie"); 

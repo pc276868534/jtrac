@@ -12,6 +12,7 @@ build/
 
 # provided dependency, take it from Maven Central (javax.servlet:javax.servlet-api:3.1.0)
 extra/*.jar
+extra/*.java
 
 # deploy 下的本地数据与驱动不入库（驱动许可证不同，自行下载）
 deploy/data/

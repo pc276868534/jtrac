@@ -49,6 +49,23 @@ create table if not exists group_space_roles (
 
 
 -- ===========================================================================
+-- 一之二、"记住我"登录票据（hut.13）
+--     浏览器里只放随机 token，表里只存它的 SHA-256，所以拿走 cookie 不能当口令用，
+--     拿走数据库也换不出可用 cookie；改口令/登出即作废该用户全部票据
+-- ===========================================================================
+create table if not exists remember_me_tokens (
+  id bigint(20) not null auto_increment,
+  user_id bigint(20) not null,
+  token_hash varchar(64) not null,
+  created datetime default null,
+  expires datetime default null,
+  primary key (id),
+  unique key uk_rmt_hash (token_hash),
+  key idx_rmt_user (user_id)
+) engine=InnoDB default charset=utf8;
+
+
+-- ===========================================================================
 -- 二、user_space_roles.group_id（组物化出来的授权行带标记，手工授权恒为 NULL）
 --     MySQL 5.x 的 add column 不支持 if not exists，这里查 information_schema 跳过已存在的列
 -- ===========================================================================
@@ -75,7 +92,8 @@ alter table user_groups modify column ldap_group_name varchar(500) default null;
 
 -- ===========================================================================
 -- 四、首次部署用的模板管理员（只在 users 表为空时插入；老库有账号时整段自动跳过）
---     口令：JTrac 用 MD5（Spring Md5PasswordEncoder，32 位小写十六进制），MySQL 的 MD5() 等价
+--     口令：本脚本插入的模板账号用 MD5（32 位小写十六进制）。hut.13 起新口令一律存
+--     「sha256$盐$哈希」，旧的 MD5 仍可登录，并在该账号第一次登录成功后自动升级
 --     建完立刻登录改口令，别把 change-me-now 留在生产
 --     全局超级管理员 = user_space_roles 里 space_id 为 NULL 且 role_key='ROLE_ADMIN' 的那一行
 --     （空间内管理员则是 space_id 非空 + role_key='ADMIN'）

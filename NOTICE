@@ -29,6 +29,28 @@ adds no new third party dependencies):
      the first non empty attribute of a configurable list (default
      gecos, displayName, cn), and the connection settings plus the attribute
      mapping can be changed at runtime from the JTrac configuration screen.
+  4. hardening pass (since 2.3.3-hut.13), all implemented inside the fork:
+     - "remember me" no longer stores login name + password hash in the
+       cookie. The cookie carries a 32 byte random ticket, the database
+       keeps only its SHA-256 (new table remember_me_tokens), a ticket is
+       single use and rotated on every auto login, and logging out or
+       resetting the password invalidates all tickets of that user.
+     - passwords are stored as salted SHA-256 ("sha256$<salt>$<hash>")
+       instead of unsalted MD5. Legacy hashes are still verified and are
+       rewritten on the first successful login (no schema change).
+     - the http session id is renewed on login and on remember-me auto
+       login (session fixation), and the session cookie is http-only.
+     - administrative pages and the corresponding service layer writes
+       are restricted to the super user / the administrator of the space.
+     - the LDAP provider rejects login names outside [A-Za-z0-9._@-],
+       escapes filter values, keeps per login settings in an immutable
+       snapshot instead of shared fields and truncates synced values to
+       the column width.
+     - deleting a space or a user also removes the related user group
+       rows; attachment file names are sanitised before they reach a
+       Content-Disposition header and inline rendering is limited to
+       raster images and plain text.
+
   3. removed the built in wiki and rest servlet, header wiki link points to an
      external DokuWiki, session cookie set http-only.
 

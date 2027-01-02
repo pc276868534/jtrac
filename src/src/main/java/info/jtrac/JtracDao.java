@@ -65,6 +65,18 @@ public interface JtracDao {
     int bulkUpdateRenameSpaceRole(Space space, String oldRoleKey, String newRoleKey);
     int bulkUpdateDeleteSpaceRole(Space space, String roleKey);
     int bulkUpdateDeleteItemsForSpace(Space space);    
+    /**
+     * deleting a space must also drop the (space, role) pairs that user groups
+     * carry for it, otherwise the orphans keep pointing at a space id that no
+     * longer exists and every group read blows up on a null association
+     */
+    int bulkUpdateDeleteGroupSpaceRolesForSpace(Space space);
+    /**
+     * a group membership row lives in the group_members join table, which
+     * hibernate only maintains from the group side, so deleting a user leaves
+     * stale rows behind unless they are removed explicitly
+     */
+    int bulkUpdateDeleteGroupMembersForUser(User user);
     //========================================================    
     void storeAttachment(Attachment attachment);
     //===========================================
@@ -85,6 +97,8 @@ public interface JtracDao {
     //===========================================
     void storeUser(User user);
     int updateUserProfileFromLdap(long userId, String name, String email);
+    /** targeted update used by the lazy password hash migration */
+    int updateUserPasswordHash(long userId, String passwordHash);
     User loadUser(long id);
     void removeUser(User user);       
     List<User> findAllUsers();
@@ -121,6 +135,14 @@ public interface JtracDao {
     List<Config> findAllConfig();
     void storeConfig(Config config);
     Config loadConfig(String key);
+    //===========================================
+    // "remember me" is a server side random token, never anything derived from
+    // the password, so the tables below only ever hold a hash of the token
+    void storeRememberMeToken(long userId, String tokenHash, java.util.Date expires);
+    long loadRememberMeTokenUserId(String tokenHash);
+    void removeRememberMeToken(String tokenHash);
+    void removeRememberMeTokensForUser(long userId);
+    int bulkUpdateDeleteExpiredRememberMeTokens(java.util.Date now);
      //===========================================
     List<StoredSearch> findAllStoredSearch();
     void storeStoredSearch(StoredSearch storedSearch);

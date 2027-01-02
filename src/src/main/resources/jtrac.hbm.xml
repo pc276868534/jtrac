@@ -270,5 +270,18 @@
         <property name="newWindow" column="new_window" type="boolean"/>
     </class>
 
+    <!--
+      "remember me" tickets, only the hash of the cookie value is stored
+    -->
+    <class name="RememberMeToken" table="remember_me_tokens">
+        <id name="id" column="id">
+            <generator class="native"/>
+        </id>
+        <property name="userId" column="user_id"/>
+        <property name="tokenHash" column="token_hash" length="64" not-null="true" unique="true"/>
+        <property name="created" column="created" type="timestamp"/>
+        <property name="expires" column="expires" type="timestamp"/>
+    </class>
+
 </hibernate-mapping>
 

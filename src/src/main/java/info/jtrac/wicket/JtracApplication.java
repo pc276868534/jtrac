@@ -22,6 +22,7 @@ import info.jtrac.acegi.JtracCasProxyTicketValidator;
 import info.jtrac.domain.Role;
 import info.jtrac.domain.Space;
 import info.jtrac.domain.User;
+import info.jtrac.util.SaltedSha256PasswordEncoder;
 import info.jtrac.util.WebUtils;
 
 import java.util.List;
@@ -33,6 +34,7 @@ import org.acegisecurity.AuthenticationException;
 import org.acegisecurity.AuthenticationManager;
 import org.acegisecurity.context.SecurityContextHolder;
 import org.acegisecurity.providers.UsernamePasswordAuthenticationToken;
+import org.acegisecurity.providers.encoding.PasswordEncoder;
 import org.apache.wicket.Application;
 import org.springframework.context.ApplicationContext;
 import org.springframework.web.context.support.WebApplicationContextUtils;
@@ -48,6 +50,7 @@ import org.apache.wicket.authorization.IAuthorizationStrategy;
 import org.apache.wicket.markup.html.pages.RedirectPage;
 import org.apache.wicket.protocol.http.WebApplication;
 import org.apache.wicket.protocol.http.WebRequest;
+import org.apache.wicket.protocol.http.WebResponse;
 import org.apache.wicket.request.target.coding.IndexedParamUrlCodingStrategy;
 import org.apache.wicket.request.target.coding.QueryStringUrlCodingStrategy;
 import org.apache.wicket.resource.loader.IStringResourceLoader;
@@ -349,7 +352,15 @@ public class JtracApplication extends WebApplication {
      */
     private boolean requiresSuperUser(Class clazz) {
         return GroupListPage.class.isAssignableFrom(clazz)
-                || GroupFormPage.class.isAssignableFrom(clazz);
+                || GroupFormPage.class.isAssignableFrom(clazz)
+                // settings, import, repository stats and index rebuild are pure
+                // administration, nothing a space administrator needs
+                || ConfigListPage.class.isAssignableFrom(clazz)
+                || ConfigFormPage.class.isAssignableFrom(clazz)
+                || ConfigPasswordFormPage.class.isAssignableFrom(clazz)
+                || ExcelImportPage.class.isAssignableFrom(clazz)
+                || SvnStatsPage.class.isAssignableFrom(clazz)
+                || IndexRebuildPage.class.isAssignableFrom(clazz);
     }
     
     /**
@@ -366,10 +377,38 @@ public class JtracApplication extends WebApplication {
         AuthenticationManager am = (AuthenticationManager) applicationContext.getBean("authenticationManager");
         try {
             Authentication authentication = am.authenticate(token);
-            return (User) authentication.getPrincipal();
+            User user = (User) authentication.getPrincipal();
+            migrateLegacyPasswordHash(user, password);
+            return user;
         } catch (AuthenticationException ae) {
             logger.debug("acegi authentication failed: " + ae);
             return null;
+        }
+    }
+
+    /**
+     * lazy password hash migration: stock jtrac stored an unsalted md5, this
+     * build stores a salted sha-256. the old hash keeps working (the encoder
+     * verifies both formats), and the first successful login rewrites it.
+     * the local hash is only touched when the presented password really matches
+     * it, so an ldap login does not copy a directory password into jtrac.
+     */
+    private void migrateLegacyPasswordHash(User user, String password) {
+        if (user == null || !SaltedSha256PasswordEncoder.isLegacyHash(user.getPassword())) {
+            return;
+        }
+        try {
+            PasswordEncoder encoder = (PasswordEncoder) applicationContext.getBean("passwordEncoder");
+            if (!encoder.isPasswordValid(user.getPassword(), password, null)) {
+                return;
+            }
+            String newHash = getJtrac().encodeClearText(password);
+            getJtrac().updateUserPasswordHash(user.getId(), newHash);
+            user.setPassword(newHash);
+            logger.info("password hash of user '" + user.getLoginName() + "' migrated to salted sha-256");
+        } catch (Exception e) {
+            // never block a valid login because of the migration
+            logger.warn("could not migrate password hash of '" + user.getLoginName() + "': " + e);
         }
     }
     
@@ -381,40 +420,53 @@ public class JtracApplication extends WebApplication {
      */
     private boolean attemptRememberMeAutoLogin() {
         logger.debug("checking cookies for remember-me auto login");
-        Cookie[] cookies = ((WebRequest) RequestCycle.get().getRequest())
-                .getCookies();
-        if (cookies == null) {
-            logger.debug("no cookies found");
+        String token = WebUtils.getCookieValue(RequestCycle.get().getRequest(), "jtrac");
+        if (token == null || token.trim().length() == 0) {
+            logger.debug("no remember me cookie found");
             return false;
         }
-        
-        for (Cookie c : cookies) {
-            if (logger.isDebugEnabled()) {
-                logger.debug("examining cookie: " + WebUtils.getDebugStringForCookie(c));
-            }
-            if (!c.getName().equals("jtrac")) {
-                continue;
-            }
-            String value = c.getValue();
-            logger.debug("found jtrac cookie: " + value);
-            if (value == null) {
-                continue;
-            }
-            int index = value.indexOf(':');
-            if (index == -1) {
-                continue;
-            }
-            String loginName = value.substring(0, index);
-            String encodedPassword = value.substring(index + 1);
-            logger.debug("valid cookie, attempting authentication");
-            User user = (User) getJtrac().loadUserByUsername(loginName);
-            if (encodedPassword.equals(user.getPassword())) {
-                JtracSession.get().setUser(user);
-                logger.debug("remember me login success");
-                return true;
-            }
-        } // end for
-        // no valid cookies were found
-        return false;
+        User user = getJtrac().loadUserForRememberMeToken(token);
+        if (user == null) {
+            /*
+             * unknown, expired or already used ticket: drop the cookie instead of
+             * leaving a value the browser keeps offering
+             */
+            logger.debug("remember me ticket is not valid, clearing cookie");
+            clearRememberMeCookie();
+            return false;
+        }
+        /*
+         * single use: the ticket that just logged the user in is invalidated and
+         * a fresh one is issued, so a copied cookie cannot be replayed
+         */
+        String newToken = getJtrac().storeRememberMeToken(user.getLoginName());
+        getJtrac().removeRememberMeToken(token);
+        if (newToken != null) {
+            setRememberMeCookie(newToken);
+        }
+        // same session fixation protection as the normal login form
+        WebUtils.renewSessionId(((WebRequest) RequestCycle.get().getRequest()).getHttpServletRequest());
+        JtracSession.get().setUser(user);
+        logger.debug("remember me login success for '" + user.getLoginName() + "'");
+        return true;
+    }
+
+    private void setRememberMeCookie(String token) {
+        Cookie cookie = new Cookie("jtrac", token);
+        cookie.setMaxAge(30 * 24 * 60 * 60);
+        cookie.setPath(((WebRequest) RequestCycle.get().getRequest()).getHttpServletRequest().getContextPath());
+        cookie.setHttpOnly(true);
+        ((WebResponse) RequestCycle.get().getResponse()).addCookie(cookie);
+    }
+
+    private void clearRememberMeCookie() {
+        try {
+            Cookie cookie = new Cookie("jtrac", "");
+            cookie.setPath(((WebRequest) RequestCycle.get().getRequest()).getHttpServletRequest().getContextPath());
+            cookie.setMaxAge(0);
+            ((WebResponse) RequestCycle.get().getResponse()).clearCookie(cookie);
+        } catch (Exception e) {
+            logger.debug("could not clear remember me cookie: " + e);
+        }
     }
 }

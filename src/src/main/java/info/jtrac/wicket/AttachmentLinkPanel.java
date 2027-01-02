@@ -68,22 +68,20 @@ public class AttachmentLinkPanel extends BasePanel {
                         WebResponse r = (WebResponse) requestCycle.getResponse();
 						String fileType = AttachmentUtils.guessFileType(attachment, getJtrac().getJtracHome());
 						
-						// https://stackoverflow.com/questions/30307406/wicket-webresponse-attachment-header-with-utf-8-charackers
-						String encodedFileName = fileName;
+                        // https://stackoverflow.com/questions/30307406/wicket-webresponse-attachment-header-with-utf-8-charackers
+						String asciiFileName = AttachmentUtils.toAsciiHeaderFileName(attachment.getFileName());
+						String encodedFileName = "";
 						try {
-							encodedFileName = URLEncoder.encode(attachment.getFileName(), "UTF-8");
+							encodedFileName = URLEncoder.encode(attachment.getFileName(), "UTF-8").replace("+", "%20");
 						} catch (UnsupportedEncodingException ex) { }
 
-						if (openNewWindow()) {
-							if (fileType != null && (fileType.startsWith("image") || fileType.startsWith("text"))) {
-								r.setHeader("Content-Disposition", "inline; filename=\""+fileName+"\"; filename*=UTF-8''"+encodedFileName);
-								//r.setInlineHeader(fileName);
-								// not available in Wicket 1.3.7
-							} else {
-								r.setHeader("Content-Disposition", "attachment; filename=\""+fileName+"\"; filename*=UTF-8''"+encodedFileName);
-							}
+						// only real images and plain text may be shown inline, anything else
+						// is forced as a download so an uploaded html/svg cannot run script
+						boolean inlineSafe = isInlineSafe(fileType);
+						if (openNewWindow() && inlineSafe) {
+							r.setHeader("Content-Disposition", "inline; filename=\"" + asciiFileName + "\"; filename*=UTF-8''" + encodedFileName);
 						} else {
-							r.setHeader("Content-Disposition", "attachment; filename=\""+fileName+"\"; filename*=UTF-8''"+encodedFileName);
+							r.setHeader("Content-Disposition", "attachment; filename=\"" + asciiFileName + "\"; filename*=UTF-8''" + encodedFileName);
 						}
                         try {
                             File file = AttachmentUtils.getFile(attachment, getJtrac().getJtracHome());
@@ -128,4 +126,20 @@ public class AttachmentLinkPanel extends BasePanel {
 			return true;
 		}
 	}
+
+    /**
+     * inline rendering is limited to raster images and plain text. html, svg and
+     * anything the container might sniff would otherwise run in the jtrac origin
+     */
+    private static boolean isInlineSafe(String fileType) {
+        if (fileType == null) {
+            return false;
+        }
+        String type = fileType.toLowerCase();
+        if (type.equals("text/plain")) {
+            return true;
+        }
+        return type.equals("image/png") || type.equals("image/jpeg") || type.equals("image/gif")
+                || type.equals("image/bmp") || type.equals("image/webp");
+    }
 }

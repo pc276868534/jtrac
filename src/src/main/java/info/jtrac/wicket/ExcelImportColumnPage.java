@@ -145,7 +145,7 @@ public class ExcelImportColumnPage extends BasePage {
                 item.add(new Label("index", item.getIndex() + 1 + ""));
                 Cell cell = (Cell) item.getModelObject();
                 Label label = new Label("cell", new PropertyModel(cell, "valueAsString"));
-                label.setEscapeModelStrings(false);                
+                // hut.13: escaping stays on, an excel cell may contain html/script
                 if(!cell.isValid(column.getColumnHeading())) {
                     label.add(CLASS_ERROR_BACK);
                 }
@@ -296,7 +296,7 @@ public class ExcelImportColumnPage extends BasePage {
             }
             String value = (String) item.getModelObject();
             Label label = new Label("cell", value);
-            label.setEscapeModelStrings(false);
+            // hut.13: escaping stays on, an excel cell may contain html/script
             item.add(label);
             IModel model = mappedKeys.get(value);
             if(model == null) {

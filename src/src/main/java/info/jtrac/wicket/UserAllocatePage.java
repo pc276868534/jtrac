@@ -273,7 +273,7 @@ public class UserAllocatePage extends BasePage {
                     listItem.add(new Link("removeGroup") {
                         public void onClick() {
                             String groupName = ug.getName();
-                            getJtrac().removeUserGroupMember(userId, ug.getId());
+                            getJtrac().removeUserGroupMember(ug.getId(), userId);
                             UserAllocatePage page = new UserAllocatePage(userId, previous);
                             page.info(localize("user_allocate_space.groupRemoved") + ": " + groupName);
                             setResponsePage(page);

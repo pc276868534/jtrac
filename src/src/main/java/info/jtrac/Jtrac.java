@@ -118,11 +118,21 @@ public interface Jtrac extends UserDetailsService {
     void storeUserGroupSpaceRoles(long groupId, long spaceId, List<String> roleKeys);
     void removeUserGroupSpaceRole(long groupId, long spaceId, String roleKey);
     //========================================================
+    // "remember me": the browser only ever holds a random token, the database
+    // only ever holds its hash, so a stolen cookie cannot be replayed as a
+    // password and a database dump cannot be turned back into a login
+    String storeRememberMeToken(String loginName);
+    User loadUserForRememberMeToken(String rawToken);
+    void removeRememberMeToken(String rawToken);
+    void removeRememberMeTokensForUser(String loginName);
+    //========================================================
     void storeMetadata(Metadata metadata);
     Metadata loadMetadata(long id);
     //========================================================
     String generatePassword();
     String encodeClearText(String clearText);
+    /** used by the lazy md5 -> sha256 migration after a successful login */
+    void updateUserPasswordHash(long userId, String passwordHash);
     Map<String, String> getLocales();
     String getDefaultLocale();
     String getJtracHome();
