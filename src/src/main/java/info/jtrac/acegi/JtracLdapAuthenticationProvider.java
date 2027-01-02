@@ -17,12 +17,14 @@
 package info.jtrac.acegi;
 
 import info.jtrac.Jtrac;
+import info.jtrac.domain.User;
 import java.util.ArrayList;
 import java.util.HashMap;
-
 import java.util.Hashtable;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.naming.Context;
 import javax.naming.NamingEnumeration;
 import javax.naming.directory.Attribute;
@@ -62,6 +64,7 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     private String searchKey;
     private String displayNameKey = "cn";
     private String mailKey = "mail";
+    private boolean syncUserAttributes = true;
     private String[] otherReturningAttributes;
     private String[] returningAttributes;        
 
@@ -110,6 +113,15 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     public void setOtherReturningAttributes(String[] otherReturningAttributes) {
         this.otherReturningAttributes = otherReturningAttributes;
     }
+
+    /**
+     * when true (the default) the display name and email of the directory entry are
+     * copied into the local jtrac user record on every successful login, which is how
+     * renaming or changing a mailbox in the directory flows into jtrac automatically
+     */
+    public void setSyncUserAttributes(boolean syncUserAttributes) {
+        this.syncUserAttributes = syncUserAttributes;
+    }
     
     public boolean supports(Class clazz) {
         return UsernamePasswordAuthenticationToken.class.isAssignableFrom(clazz);
@@ -129,6 +141,14 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
             return null;            
         }
         logger.debug("user details retrieved from LDAP, now checking local database");
+        if (syncUserAttributes) {
+            try {
+                syncUserProfile(authentication.getName(), attributes);
+            } catch(Exception e) {
+                // a profile refresh problem must never block an otherwise valid login
+                logger.warn("could not sync ldap attributes to jtrac user '" + authentication.getName() + "': " + e);
+            }
+        }
         UserDetails userDetails = null;
         try {
              userDetails = jtrac.loadUserByUsername(authentication.getName());
@@ -137,6 +157,48 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
             throw ae;
         }
         return new UsernamePasswordAuthenticationToken(userDetails, "", userDetails.getAuthorities());     
+    }
+
+    /**
+     * copy display name (displayName, falling back to cn) and email (mail) from the
+     * directory into the local jtrac user row, bugzero style, so that an administrator
+     * only has to maintain people in the directory. only values that really differ are
+     * written, and an empty directory attribute never wipes a locally maintained value.
+     * space roles, password and preferences are left untouched.
+     */
+    private void syncUserProfile(String loginName, Map<String, String> attributes) {
+        if (attributes == null) {
+            return;
+        }
+        String displayName = trimToNull(attributes.get("displayName"));
+        if (displayName == null) {
+            displayName = trimToNull(attributes.get(displayNameKey));
+        }
+        String mail = trimToNull(attributes.get(mailKey));
+        if (displayName == null && mail == null) {
+            return;
+        }
+        User user = jtrac.loadUser(loginName);
+        if (user == null) {
+            return;
+        }
+        String newName = displayName != null && !displayName.equals(user.getName()) ? displayName : null;
+        String newEmail = mail != null && !mail.equals(user.getEmail()) ? mail : null;
+        if (newName == null && newEmail == null) {
+            return;
+        }
+        int rows = jtrac.updateUserProfileFromLdap(user.getId(), newName, newEmail);
+        logger.info("synced ldap attributes into jtrac user '" + loginName + "'"
+                + " (name changed: " + (newName != null) + ", email changed: " + (newEmail != null)
+                + ", rows: " + rows + ")");
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.length() == 0 ? null : trimmed;
     }
 
     /**
@@ -188,17 +250,18 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     // one-time init routine normally called by Spring as InitializingBean
     // but when we use a custom FactoryBean, we have to call this manually
     public void afterPropertiesSet() {
+        Set<String> keys = new LinkedHashSet<String>();
+        keys.add(mailKey);
+        keys.add(displayNameKey);
+        // displayName is the attribute people actually rename in a directory, cn often
+        // stays at the login name, so fetch it and prefer it when syncing
+        keys.add("displayName");
         if(otherReturningAttributes != null) {
-            List<String> keys = new ArrayList<String>();
-            keys.add(mailKey);
-            keys.add(displayNameKey);
             for(String s : otherReturningAttributes) {
                 keys.add(s);
             }
-            returningAttributes = keys.toArray(new String[keys.size()]);
-        } else {
-            returningAttributes = new String[] {mailKey, displayNameKey};
         }
+        returningAttributes = keys.toArray(new String[keys.size()]);
         if(searchKey == null) {
             if(activeDirectoryDomain != null && activeDirectoryDomain.trim().length() > 0) {
                 searchKey = "sAMAccountName";

@@ -51,6 +51,7 @@ import org.apache.commons.collections.ComparatorUtils;
 import org.hibernate.CacheMode;
 import org.hibernate.Criteria;
 import org.hibernate.FetchMode;
+import org.hibernate.Query;
 import org.hibernate.Session;
 import org.hibernate.criterion.DetachedCriteria;
 import org.hibernate.criterion.MatchMode;
@@ -266,6 +267,39 @@ public class HibernateJtracDao extends HibernateDaoSupport implements JtracDao {
 
     public void storeUser(User user) {
         getHibernateTemplate().merge(user);
+    }
+
+    /**
+     * scalar update of name and email only, so ldap attribute sync never touches
+     * password, space roles or the metadata of the user
+     */
+    public int updateUserProfileFromLdap(final long userId, final String name, final String email) {
+        return (Integer) getHibernateTemplate().execute(new HibernateCallback() {
+            public Object doInHibernate(Session session) {
+                StringBuilder hql = new StringBuilder("update User u set ");
+                boolean needsComma = false;
+                if (name != null) {
+                    hql.append("u.name = :name");
+                    needsComma = true;
+                }
+                if (email != null) {
+                    if (needsComma) {
+                        hql.append(", ");
+                    }
+                    hql.append("u.email = :email");
+                }
+                hql.append(" where u.id = :id");
+                Query query = session.createQuery(hql.toString());
+                if (name != null) {
+                    query.setString("name", name);
+                }
+                if (email != null) {
+                    query.setString("email", email);
+                }
+                query.setLong("id", userId);
+                return new Integer(query.executeUpdate());
+            }
+        });
     }
 
     public User loadUser(long id) {

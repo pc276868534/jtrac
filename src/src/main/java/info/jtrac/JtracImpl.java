@@ -490,6 +490,17 @@ public class JtracImpl implements Jtrac {
         dao.storeUser(user);
     }
 
+    /**
+     * targeted update used by the ldap authentication provider, deliberately does not
+     * go through storeUser() so that space roles, password and metadata stay untouched
+     */
+    public int updateUserProfileFromLdap(long userId, String name, String email) {
+        if (name == null && email == null) {
+            return 0;
+        }
+        return dao.updateUserProfileFromLdap(userId, name, email);
+    }
+
     public void storeUser(User user, String password, boolean sendNotifications) {
         if (password == null) {
             password = generatePassword();

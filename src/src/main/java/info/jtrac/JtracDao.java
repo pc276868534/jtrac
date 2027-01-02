@@ -84,6 +84,7 @@ public interface JtracDao {
     void storeSpaceSequence(SpaceSequence spaceSequence);
     //===========================================
     void storeUser(User user);
+    int updateUserProfileFromLdap(long userId, String name, String email);
     User loadUser(long id);
     void removeUser(User user);       
     List<User> findAllUsers();

@@ -68,6 +68,11 @@ public interface Jtrac extends UserDetailsService {
     //========================================================
     void storeUser(User user);
     void storeUser(User user, String password, boolean sendNotifications);
+    /**
+     * ldap attribute sync: refresh only display name and email of an existing user,
+     * null means "leave as is". returns the number of rows updated
+     */
+    int updateUserProfileFromLdap(long userId, String name, String email);
     void removeUser(User user);
     User loadUser(long id);
     User loadUser(String loginName);
