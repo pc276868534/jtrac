@@ -73,7 +73,14 @@ cp jtrac.properties.example jtrac.properties
 docker compose up -d
 ```
 
-打开 `http://<主机>:8080/jtrac/app`。首次管理员账号由 JTrac 自带引导页创建（默认库为空时会提示建 `admin`）。
+4. 建第一个管理员（空库 JTrac 会建表，但**不会建任何账号**，没人能登录）：
+
+```bash
+mysql -h127.0.0.1 -P3306 -ujtrac -p jtrac < ../sql/bootstrap-admin.sql
+```
+
+登录 `admin` / `change-me-now`，立刻改口令。
+5. 打开 `http://<主机>:8080/jtrac/app`。
 
 **需要自行放一个 MySQL JDBC 驱动**：把 `mysql-connector-java-5.1.49.jar` 放到 `deploy/lib/`（compose 会把它挂进容器的 `lib/ext`）。
 - 5.1.x 对应 `com.mysql.jdbc.Driver`（本仓库自带配置用的就是它）
@@ -94,7 +101,8 @@ CREATE USER 'jtrac'@'%' IDENTIFIED BY 'change-me';
 GRANT ALL PRIVILEGES ON jtrac.* TO 'jtrac'@'%';
 ```
 
-6. 启动容器。JTrac 自带 `SchemaUpdate`，**空库会自动建全部表**，不需要手工导入任何 SQL
+6. 启动容器。JTrac 自带 `SchemaUpdate`，**空库会自动建全部表**，不需要手工导入任何 DDL
+7. 建第一个管理员（这一步不能省）：`mysql ... jtrac < sql/bootstrap-admin.sql`，然后 `admin` / `change-me-now` 登录并立即改口令。JTrac 用 MD5 存口令（32 位小写十六进制），所以 `MD5()` 直接可用；全局超级管理员 = `user_space_roles` 里 `space_id` 为 NULL 且 `role_key='ROLE_ADMIN'` 的那一行，空间内管理员则是 `space_id` 非空 + `role_key='ADMIN'`
 
 ### `jtrac.properties` 最小示例
 
@@ -195,6 +203,7 @@ src/                                JTrac 2.3.3 源码（含本 fork 全部改�
   src/main/resources/messages*.properties                   改：组与 LDAP 文案
 build-groups-war.ps1                构建脚本（基准 war + 重打包）
 sql/group-tables-migration.sql      老库（MyISAM）补建组表的结构脚本，无数据
+sql/bootstrap-admin.sql             首次部署建第一个全局管理员（模板，口令需改）
 jtrac-groups-2.3.3-hut.11.war       现成可部署包
 deploy/                             docker compose 与配置模板
 ```

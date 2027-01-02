@@ -12,8 +12,8 @@ release and is not endorsed by the original authors.
 Licensed under the Apache License, Version 2.0 (see src/license.txt).
 The original NOTICE is kept at src/notice.txt.
 
-Changes in this fork (all inside the info.jtrac packages, no new third party
-dependencies):
+Changes in this fork (all inside the info.jtrac packages; the fork's own code
+adds no new third party dependencies):
 
   1. user groups: a group carries a member list plus a set of (space, role)
      mappings. Saving a group materialises those mappings into ordinary
