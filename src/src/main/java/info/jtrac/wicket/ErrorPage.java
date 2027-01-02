@@ -23,7 +23,20 @@ import org.apache.wicket.markup.html.basic.Label;
  */
 public class ErrorPage extends BasePage {        
         
+    /**
+     * wicket also instantiates this page by class name when a request is
+     * intercepted for authorization reasons, so a zero argument constructor
+     * is required. without it every blocked request ended in a "unable to
+     * create page" 500 instead of a readable message.
+     */
+    public ErrorPage() {
+        this(null);
+    }
+    
     public ErrorPage(String message) {
+        if (message == null) {
+            message = localize("error.notAllowed");
+        }
         add(new Label("heading", message));        
     }
     

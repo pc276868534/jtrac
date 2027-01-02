@@ -203,10 +203,19 @@ public class JtracApplication extends WebApplication {
                     public boolean isInstantiationAuthorized(Class clazz) {
                         if (BasePage.class.isAssignableFrom(clazz)) {
                             if (JtracSession.get().isAuthenticated()) {
-                                if (requiresSuperUser(clazz) && !JtracSession.get().getUser().isSuperUser()) {
+                                User principal = JtracSession.get().getUser();
+                                if (requiresSuperUser(clazz) && !principal.isSuperUser()) {
                                     // a user group carries space roles, so being able to open
                                     // these pages means being able to grant yourself any role
                                     logger.warn("blocked non super user request for " + clazz.getName());
+                                    throw new RestartResponseAtInterceptPageException(ErrorPage.class);
+                                }
+                                if (requiresSpaceAdminOrSuperUser(clazz) && !principal.isSuperUser()
+                                        && !isSpaceAdmin(principal)) {
+                                    // user / space maintenance belongs to the super user and to
+                                    // space administrators, not to every authenticated account
+                                    logger.warn("blocked request for " + clazz.getName() + " by user "
+                                            + principal.getLoginName() + " who administers no space");
                                     throw new RestartResponseAtInterceptPageException(ErrorPage.class);
                                 }
                                 return true;
@@ -361,6 +370,25 @@ public class JtracApplication extends WebApplication {
                 || ExcelImportPage.class.isAssignableFrom(clazz)
                 || SvnStatsPage.class.isAssignableFrom(clazz)
                 || IndexRebuildPage.class.isAssignableFrom(clazz);
+    }
+
+    /**
+     * pages a space administrator legitimately needs (his users, his space, his
+     * stored searches). menu visibility alone is not access control: these pages
+     * can be reached by URL, so they are checked here as well
+     */
+    private boolean requiresSpaceAdminOrSuperUser(Class clazz) {
+        return UserListPage.class.isAssignableFrom(clazz)
+                || UserFormPage.class.isAssignableFrom(clazz)
+                || UserAllocatePage.class.isAssignableFrom(clazz)
+                || SpaceListPage.class.isAssignableFrom(clazz)
+                || SpaceFormPage.class.isAssignableFrom(clazz)
+                || SpacePermissionsPage.class.isAssignableFrom(clazz)
+                || StoredSearchListPage.class.isAssignableFrom(clazz);
+    }
+
+    private boolean isSpaceAdmin(User user) {
+        return user.getSpacesWhereRoleIsAdmin() != null && user.getSpacesWhereRoleIsAdmin().size() > 0;
     }
     
     /**
