@@ -52,11 +52,28 @@ import org.springframework.beans.factory.InitializingBean;
  * a) it does not appear to support binding _as_ the user signing in 
  *    as opposed to a "hardcoded" user and password which is not very nice
  * b) easier to configure, customize and extend in the future
+ *
+ * two extensions added on top of the original 2.3.3 version (hut.8 / hut.9):
+ * 1) on a successful bind the display name and the email address of the directory
+ *    entry are copied into the local jtrac user record (bugzero style)
+ * 2) the connection settings and the attribute mapping can be edited at runtime from
+ *    the "configuration" screen of jtrac (options -> settings), no restart required
  */
 public class JtracLdapAuthenticationProvider implements AuthenticationProvider, InitializingBean {
 
     private final Logger logger = LoggerFactory.getLogger(getClass());
-    
+
+    /** jtrac config keys that override the values wired in from jtrac.properties */
+    private static final String CONFIG_URL = "ldap.url";
+    private static final String CONFIG_SEARCH_BASE = "ldap.searchBase";
+    private static final String CONFIG_AD_DOMAIN = "ldap.activeDirectoryDomain";
+    private static final String CONFIG_SEARCH_KEY = "ldap.searchKey";
+    private static final String CONFIG_NAME_ATTRIBUTES = "ldap.nameAttributes";
+    private static final String CONFIG_MAIL_KEY = "ldap.mailKey";
+
+    /** default order used to pick the person name out of the directory entry */
+    private static final String DEFAULT_NAME_ATTRIBUTES = "gecos,displayName,cn";
+
     private Jtrac jtrac;
     private String ldapUrl;
     private String activeDirectoryDomain;
@@ -64,9 +81,19 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     private String searchKey;
     private String displayNameKey = "cn";
     private String mailKey = "mail";
-    private boolean syncUserAttributes = true;
     private String[] otherReturningAttributes;
-    private String[] returningAttributes;        
+    private String[] returningAttributes;
+
+    // values as configured in spring / jtrac.properties, used when the database config is empty
+    private String startupLdapUrl;
+    private String startupSearchBase;
+    private String startupActiveDirectoryDomain;
+    private String startupSearchKey;
+    private String startupMailKey;
+    private String startupNameAttributes = DEFAULT_NAME_ATTRIBUTES;
+
+    // effective values for the current login attempt
+    private String nameAttributes = DEFAULT_NAME_ATTRIBUTES;
 
     // please refer http://forum.java.sun.com/thread.jspa?threadID=726601&tstart=0
     // for the Active Directory LDAP Fast Bind Control approach used here
@@ -110,6 +137,14 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
         this.mailKey = mailKey;
     }    
 
+    /**
+     * comma separated list of directory attributes to pick the user name from,
+     * the first non empty one wins, e.g. "gecos,displayName,cn"
+     */
+    public void setNameAttributes(String nameAttributes) {
+        this.nameAttributes = nameAttributes;
+    }
+
     public void setOtherReturningAttributes(String[] otherReturningAttributes) {
         this.otherReturningAttributes = otherReturningAttributes;
     }
@@ -122,6 +157,8 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     public void setSyncUserAttributes(boolean syncUserAttributes) {
         this.syncUserAttributes = syncUserAttributes;
     }
+
+    private boolean syncUserAttributes = true;
     
     public boolean supports(Class clazz) {
         return UsernamePasswordAuthenticationToken.class.isAssignableFrom(clazz);
@@ -131,7 +168,10 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
         if (!supports(authentication.getClass())) {
             return null;
         }
-        logger.debug("attempting authentication via LDAP");
+        refreshRuntimeConfig();
+        logger.debug("attempting authentication via LDAP, url = '" + ldapUrl + "', searchBase = '" + searchBase
+                + "', searchKey = '" + searchKey + "', nameAttributes = '" + nameAttributes + "'"
+                + ", mailKey = '" + mailKey + "'");
         Map<String, String> attributes = null;
         try {
             attributes = bind(authentication.getName(), authentication.getCredentials().toString());
@@ -160,29 +200,70 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     }
 
     /**
-     * copy display name (displayName, falling back to cn) and email (mail) from the
-     * directory into the local jtrac user row, bugzero style, so that an administrator
-     * only has to maintain people in the directory. only values that really differ are
-     * written, and an empty directory attribute never wipes a locally maintained value.
-     * space roles, password and preferences are left untouched.
+     * the ldap connection details and the attribute mapping can be overridden at
+     * runtime from the jtrac configuration screen, so that an administrator does not
+     * have to touch jtrac.properties (and restart the container) for such a change.
+     * an empty database value always falls back to the value wired in from properties.
+     */
+    private void refreshRuntimeConfig() {
+        ldapUrl = effective(CONFIG_URL, startupLdapUrl);
+        searchBase = effective(CONFIG_SEARCH_BASE, startupSearchBase);
+        String domain = effective(CONFIG_AD_DOMAIN, startupActiveDirectoryDomain);
+        activeDirectoryDomain = (domain == null || domain.trim().length() == 0) ? null : domain.trim();
+        mailKey = effective(CONFIG_MAIL_KEY, startupMailKey);
+        if (startupSearchKey != null) {
+            // explicitly wired in spring, do not override
+            searchKey = startupSearchKey;
+        } else {
+            searchKey = effective(CONFIG_SEARCH_KEY, activeDirectoryDomain != null ? "sAMAccountName" : "uid");
+        }
+        nameAttributes = effective(CONFIG_NAME_ATTRIBUTES, startupNameAttributes);
+        returningAttributes = buildReturningAttributes(nameAttributes, mailKey);
+    }
+
+    private String effective(String key, String fallback) {
+        try {
+            String value = jtrac.loadConfig(key);
+            if (value != null && value.trim().length() > 0) {
+                return value.trim();
+            }
+        } catch(Exception e) {
+            logger.debug("could not read jtrac config '" + key + "': " + e);
+        }
+        return fallback;
+    }
+
+    /**
+     * copy the user name and the email address from the directory into the local jtrac
+     * user row, bugzero style, so that an administrator only has to maintain people in
+     * the directory. the name is taken from the first non empty attribute of the
+     * configured list (default gecos, displayName, cn). only values that really differ
+     * are written, and an empty directory attribute never wipes a locally maintained
+     * value. space roles, password and preferences are left untouched.
      */
     private void syncUserProfile(String loginName, Map<String, String> attributes) {
         if (attributes == null) {
             return;
         }
-        String displayName = trimToNull(attributes.get("displayName"));
-        if (displayName == null) {
-            displayName = trimToNull(attributes.get(displayNameKey));
+        String name = null;
+        for(String attribute : splitAttributes(nameAttributes)) {
+            name = trimToNull(attributes.get(attribute));
+            if (name != null) {
+                break;
+            }
+        }
+        if (name == null && displayNameKey != null) {
+            name = trimToNull(attributes.get(displayNameKey));
         }
         String mail = trimToNull(attributes.get(mailKey));
-        if (displayName == null && mail == null) {
+        if (name == null && mail == null) {
             return;
         }
         User user = jtrac.loadUser(loginName);
         if (user == null) {
             return;
         }
-        String newName = displayName != null && !displayName.equals(user.getName()) ? displayName : null;
+        String newName = name != null && !name.equals(user.getName()) ? name : null;
         String newEmail = mail != null && !mail.equals(user.getEmail()) ? mail : null;
         if (newName == null && newEmail == null) {
             return;
@@ -201,8 +282,40 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
         return trimmed.length() == 0 ? null : trimmed;
     }
 
+    private static String[] splitAttributes(String commaSeparated) {
+        if (commaSeparated == null) {
+            return new String[0];
+        }
+        List list = new ArrayList();
+        for(String part : commaSeparated.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.length() > 0 && !list.contains(trimmed)) {
+                list.add(trimmed);
+            }
+        }
+        return (String[]) list.toArray(new String[list.size()]);
+    }
+
+    private String[] buildReturningAttributes(String nameAttributeList, String mailAttribute) {
+        Set keys = new LinkedHashSet();
+        if (mailAttribute != null && mailAttribute.trim().length() > 0) {
+            keys.add(mailAttribute.trim());
+        }
+        for(String attribute : splitAttributes(nameAttributeList)) {
+            keys.add(attribute);
+        }
+        if (otherReturningAttributes != null) {
+            for(String attribute : otherReturningAttributes) {
+                if (attribute != null && attribute.trim().length() > 0) {
+                    keys.add(attribute.trim());
+                }
+            }
+        }
+        return (String[]) keys.toArray(new String[keys.size()]);
+    }
+
     /**
-     * displayName and mail are returned always, the map allows us to support
+     * the name and mail attributes are returned always, the map allows us to support
      * getting arbitrary properties in the future, hopefully
      */
     public Map<String, String> bind(String loginName, String password) throws Exception {        
@@ -250,29 +363,26 @@ public class JtracLdapAuthenticationProvider implements AuthenticationProvider, 
     // one-time init routine normally called by Spring as InitializingBean
     // but when we use a custom FactoryBean, we have to call this manually
     public void afterPropertiesSet() {
-        Set<String> keys = new LinkedHashSet<String>();
-        keys.add(mailKey);
-        keys.add(displayNameKey);
-        // displayName is the attribute people actually rename in a directory, cn often
-        // stays at the login name, so fetch it and prefer it when syncing
-        keys.add("displayName");
-        if(otherReturningAttributes != null) {
-            for(String s : otherReturningAttributes) {
-                keys.add(s);
-            }
+        startupLdapUrl = ldapUrl;
+        startupSearchBase = searchBase;
+        startupActiveDirectoryDomain = (activeDirectoryDomain == null || activeDirectoryDomain.trim().length() == 0)
+                ? null : activeDirectoryDomain.trim();
+        startupMailKey = (mailKey == null || mailKey.trim().length() == 0) ? "mail" : mailKey.trim();
+        if (nameAttributes == null || nameAttributes.trim().length() == 0) {
+            nameAttributes = DEFAULT_NAME_ATTRIBUTES;
         }
-        returningAttributes = keys.toArray(new String[keys.size()]);
-        if(searchKey == null) {
-            if(activeDirectoryDomain != null && activeDirectoryDomain.trim().length() > 0) {
-                searchKey = "sAMAccountName";
-            } else {
-                activeDirectoryDomain = null;
-                searchKey = "uid";
-            }
-        }
-        logger.info("ldap authenthication provider initialized searchKey = '" + searchKey + "'"
+        startupNameAttributes = nameAttributes.trim();
+        startupSearchKey = (searchKey == null || searchKey.trim().length() == 0) ? null : searchKey.trim();
+
+        activeDirectoryDomain = startupActiveDirectoryDomain;
+        mailKey = startupMailKey;
+        searchKey = startupSearchKey != null ? startupSearchKey
+                : (activeDirectoryDomain != null ? "sAMAccountName" : "uid");
+        returningAttributes = buildReturningAttributes(startupNameAttributes, startupMailKey);
+        logger.info("ldap authentication provider initialized searchKey = '" + searchKey + "'"
                 + ", searchBase = '" + searchBase + "', activeDirectoryDomain = '" + activeDirectoryDomain + "'"
-                + ", ldapUrl = '" + ldapUrl + "'");
+                + ", ldapUrl = '" + ldapUrl + "', nameAttributes = '" + startupNameAttributes + "'"
+                + ", mailKey = '" + startupMailKey + "'");
     }
     
 }

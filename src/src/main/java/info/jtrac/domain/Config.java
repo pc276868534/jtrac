@@ -74,6 +74,14 @@ public class Config implements Serializable {
         PARAMS.add("wiki.public");
         PARAMS.add("wiki.markdown.html");
         PARAMS.add("wiki.maxChangeLogSize");
+        // ldap connection details and attribute mapping, editable at runtime
+        // (empty value = keep whatever is configured in jtrac.properties)
+        PARAMS.add("ldap.url");
+        PARAMS.add("ldap.searchBase");
+        PARAMS.add("ldap.activeDirectoryDomain");
+        PARAMS.add("ldap.searchKey");
+        PARAMS.add("ldap.nameAttributes");
+        PARAMS.add("ldap.mailKey");
 
         BOOLEAN_PARAMS = new LinkedHashSet<String>();
         BOOLEAN_PARAMS.add("mail.server.starttls.enable");
