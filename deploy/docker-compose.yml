@@ -1,0 +1,44 @@
+# JTrac (HUT fork) — 最小可跑编排：Jetty 9.4 + MySQL 5.7
+#
+# 用法：
+#   1. mkdir -p data lib
+#   2. cp jtrac.properties.example data/jtrac.properties  并改数据库口令
+#   3. 把 mysql-connector-java-5.1.49.jar 放进 lib/
+#   4. docker compose up -d
+#   5. 打开 http://<主机>:8080/jtrac/app
+#
+# 注意：war 必须用 Servlet 3.1（javax.servlet）的容器，Jetty 9.4 / Tomcat 8.5~9 可以，
+#      Tomcat 10+ 是 jakarta 包名，会直接 404。
+
+services:
+  db:
+    image: mysql:5.7
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: change-me-root
+      MYSQL_DATABASE: jtrac
+      MYSQL_USER: jtrac
+      MYSQL_PASSWORD: change-me
+    volumes:
+      - db-data:/var/lib/mysql
+    restart: unless-stopped
+
+  app:
+    image: jetty:9.4-jdk11
+    depends_on:
+      - db
+    ports:
+      - "8080:8080"
+    environment:
+      # jtrac.home：里面必须有 jtrac.properties，日志与附件也写在这里
+      JAVA_OPTIONS: "-Djtrac.home=/var/lib/jetty/data -Xmx512m"
+    volumes:
+      - ../jtrac-groups-2.3.3-hut.11.war:/var/lib/jetty/webapps/jtrac.war:ro
+      - ./data:/var/lib/jetty/data
+      - ./lib:/var/lib/jetty/lib/ext:ro
+    restart: unless-stopped
+
+volumes:
+  db-data:

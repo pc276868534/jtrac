@@ -1,0 +1,33 @@
+# JTrac (HUT fork) 配置模板 — 复制成 <jtrac.home>/jtrac.properties 后修改
+# 本文件不含任何真实口令，示例值全部是 change-me
+
+# ---- 数据库 ----
+database.driver=com.mysql.jdbc.Driver
+database.url=jdbc:mysql://db:3306/jtrac?useUnicode=true&characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull
+database.username=jtrac
+database.password=change-me
+hibernate.dialect=org.hibernate.dialect.MySQL5InnoDBDialect
+hibernate.show_sql=false
+
+# ---- LDAP ----
+# 留空 = 不启用 LDAP（纯本地账号）。填了地址就必须重启一次容器，启动期才判定是否启用。
+# 启用后，下面两项与本文件里没写的属性都可以在「选项 -> 配置链接」页面覆盖，改完下一次登录生效：
+#   ldap.searchKey        默认 uid（AD 下 sAMAccountName）
+#   ldap.nameAttributes   姓名取值优先级，默认 gecos,displayName,cn
+#   ldap.mailKey          邮箱属性，默认 mail
+#
+# 标准 LDAP（OpenLDAP / Synology Directory Server 等）示例：
+#   ldap.url=ldap://ldap.example.com:389
+#   ldap.searchBase=cn=users,dc=example,dc=com
+#   ldap.activeDirectoryDomain=
+# 注意：非 AD 模式下绑定 DN 是按 <searchKey>=<登录名>,<searchBase> 直接拼的，
+#      用户条目要直接位于 searchBase 下一层。
+#
+# Active Directory 示例（走 DOMAIN\user 绑定）：
+#   ldap.url=ldap://dc01.example.com:389
+#   ldap.searchBase=dc=example,dc=com
+#   ldap.activeDirectoryDomain=EXAMPLE
+
+ldap.url=
+ldap.searchBase=
+ldap.activeDirectoryDomain=

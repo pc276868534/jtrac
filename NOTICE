@@ -1,7 +1,8 @@
 jtrac (HUT fork)
 ================
 
-This product is a derivative work of JTrac 2.3.3.
+This product is a derivative work of JTrac 2.3.3. It is NOT the official JTrac
+release and is not endorsed by the original authors.
 
   JTrac - Simple Issue Tracking
   Copyright 2002-2005 the original author or authors.
@@ -20,10 +21,16 @@ dependencies):
      group's space roles without touching JTrac's authorisation core.
      New tables: user_groups, group_members, group_space_roles;
      new nullable column: user_space_roles.group_id.
-  2. user_groups.ldap_group_name is reserved for a future LDAP driven member
-     sync. No LDAP runtime sync is implemented in this release.
+     Since 2.3.3-hut.7 user_groups.ldap_group_name accepts multiple values.
+  2. LDAP profile sync (since 2.3.3-hut.8): after a successful bind, the name and
+     the e-mail address found in the directory entry are copied into the local
+     jtrac user row, so renaming a person or changing a mailbox in the directory
+     flows into JTrac on the next login. Since 2.3.3-hut.9 the name is taken from
+     the first non empty attribute of a configurable list (default
+     gecos, displayName, cn), and the connection settings plus the attribute
+     mapping can be changed at runtime from the JTrac configuration screen.
   3. removed the built in wiki and rest servlet, header wiki link points to an
      external DokuWiki, session cookie set http-only.
 
-This repository intentionally contains no database dumps, no schema data and no
-credentials.
+This repository intentionally contains no database dumps, no database content and
+no credentials. Only schema-only DDL is kept under sql/.

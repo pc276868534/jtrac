@@ -1,118 +1,244 @@
-# jtrac (HUT fork) — 带"用户组"的企业 Helpdesk
+# jtrac (HUT fork) — 带「用户组」与 LDAP 同步的 JTrac 2.3.3
 
-本仓库是 **JTrac 2.3.3 的衍生改造版**，不是原创项目。
+> **来源声明**：本仓库是 **JTrac 2.3.3 的衍生改造版**，不是原创项目，也不代表上游立场。
+> 原始项目为 JTrac — *Simple Issue Tracking*，作者 Peter Thomas 等，主页 <https://sourceforge.net/projects/j-trac/>，
+> 基线为 SVN trunk r1490，许可证 Apache License 2.0（原文保留在 `src/license.txt`、`src/notice.txt`）。
+> 本仓库的全部改动集中在 `info.jtrac` 包内，见 `NOTICE`。
+> 如果你是来找原版 JTrac，请去上游站点；这里的代码只适合「想要用户组 + 目录账号打通」的场景。
 
-- 上游项目：JTrac — "Simple Issue Tracking"，作者 Peter Thomas 等
-- 上游地址：https://sourceforge.net/projects/j-trac/ （SVN: `https://svn.code.sf.net/p/j-trac/code/trunk/jtrac/`，本仓库基线为 r1490）
-- 许可证：Apache License 2.0（见 `src/license.txt`、`src/notice.txt`，本仓库沿用同一许可证）
-- 本仓库改动全部集中在 `info.jtrac` 包内，未引入任何第三方新依赖
+现成可部署的包：仓库根目录的 **`jtrac-groups-2.3.3-hut.11.war`**，丢进容器即可跑，无需编译。
 
-## 这个 fork 改了什么
+---
 
-### 1. 新增"用户组"（本仓库的主要目的）
+## 一、这个 fork 增加的三个能力
 
-原版 JTrac 只有"用户 ↔ 空间 + 角色"的两级授权（`user_space_roles`），加一个新人要把每个空间的角色手工点一遍。本版本增加"组"这一层：
+### 1. 用户组（组 = 一批成员 + 一批「空间 + 角色」）
 
-- 一个组 = 一批成员 + 一批 (空间, 角色) 映射
-- 组内成员自动获得该组定义的各空间角色；**新人加进组即继承整组权限，不必逐空间授权**
-- 组只做"批量授权"，不动 JTrac 原有授权内核：保存组时把 成员 × (空间,角色) **物化**为普通 `user_space_roles` 行并打上 `group_id` 标记
-  - 退出组、删映射时只删带该 `group_id` 标记的行
-  - 手工授权（`group_id` 为 NULL）永远不受组影响
-  - 用户手上已有的同 (空间,角色) 不会重复插入
-- 组表结构：`user_groups`、`group_members`、`group_space_roles`，以及 `user_space_roles` 新增可空列 `group_id`；全新库由 JTrac 自带的 `SchemaUpdate` 启动时增量创建，**老库（`users`/`spaces` 为 MyISAM）请先执行 `sql/group-tables-migration.sql`**，原因见下文"数据库说明"
-- 界面入口：`选项` → `管理用户组`（仅超级管理员可见），列表/新建/编辑/删除，风格与原版管理页一致
+原版 JTrac 只有「用户 ↔ 空间 + 角色」两级授权（表 `user_space_roles`），来一个新人要把每个空间的角色手工点一遍。
+本版加一层「组」：
 
-界面上的每个"添加成员 / 添加空间角色 / 移除"都是**即时落库并重载页面**，不存在"改了没保存就丢"的状态。
+- 一个组 = 一批成员 + 一批 `(空间, 角色)` 映射；**把人拉进组就继承整组权限**
+- 不动 JTrac 原有授权内核：保存组时把 `成员 × (空间,角色)` **物化**成普通 `user_space_roles` 行，并打上 `group_id` 标记
+- 退出组 / 删映射只删带该 `group_id` 标记的行；手工授权的行（`group_id` 为 NULL）永远不受影响
+- 用户手上已有同一 `(空间,角色)` 时不重复插入；一个用户可同时在多个组
+- 新表 `user_groups`、`group_members`、`group_space_roles`，外加 `user_space_roles.group_id` 可空列
+- 界面入口：`选项 → 管理用户组`（超级管理员可见），权限三层拦截（页面构造 / Wicket 页面实例化 / 服务层）
 
-组页面等价于"发权限"（一个组就是一批空间+角色），所以入口不仅靠菜单隐藏，而是三层拦截：页面构造函数、`JtracApplication` 的页面实例化授权、`JtracImpl` 的服务层校验，非超级管理员一律打回。新增组相关页面时记得同步加进 `JtracApplication.requiresSuperUser()`。
+### 2. LDAP：登录即同步姓名与邮箱（bugzero 风格）
 
-### 2. LDAP 预留
+JTrac 原本「LDAP 只管验密码」，姓名邮箱全来自本地 `users` 表——目录里改了名，JTrac 里不会变。本版补上同步：
 
-`user_groups.ldap_group_name` 字段已预留（表单里可填"LDAP 组"），用于将来把组成员交给 LDAP 目录同步。**当前版本没有实现 LDAP 运行时同步**：`jtrac.properties` 里 `ldap.*` 未启用时，成员仍在页面手工维护；启用 LDAP 后需要再加一个同步任务，把目录组成员写进 `group_members`。
+- 绑定成功后，把目录条目的**姓名**与**邮箱**写回本地 `users` 行（`update User set ...`，只写有差异的字段）
+- 姓名取值顺序可配，默认 `gecos → displayName → cn`（第一个非空的赢）；邮箱默认取 `mail`
+- 目录属性为空时**不覆盖**本地已有值，避免把手工维护的资料清空
+- 同步失败只记 WARN，绝不阻塞登录；口令、空间角色、个人偏好一律不碰
+- 已实测：目录里改 `gecos`/`mail` → 下一次登录 JTrac 里就变（`users.name` / `users.email`）
 
-### 3. 运维向的小改造（与本仓库同批）
+### 3. 连接参数与属性映射可以在页面上改，改完下一次登录生效
 
-- 移除内置 Wiki 与 Rest servlet（`WEB-INF/web.xml`），顶部 "WIKI" 链接改指外部 DokuWiki（`/dokuwiki/`），文案 key `header.wiki` 在各语言包里改成 `DOKUWIKI`
-- `session-config` / `cookie-config` 增加 `http-only`，避免脚本读取会话 Cookie
+- `选项 → 配置链接` 新增 6 个键（下表），值存 `config` 表；留空则回落到 `jtrac.properties`
+- 每次登录前重新读一次配置，**不需要重启容器**
+- 「是否启用 LDAP」仍由 `jtrac.properties` 里 `ldap.url` 是否为空决定（启动期判定），页面上的 `ldap.url` 只决定「连哪里」
 
-## 目录结构
+| 配置键 | 含义 | 留空时的行为 |
+| --- | --- | --- |
+| `ldap.url` | 目录地址，如 `ldap://ldap.example.com:389` | 用 `jtrac.properties` |
+| `ldap.searchBase` | 用户搜索基准 DN，如 `cn=users,dc=example,dc=com` | 用 `jtrac.properties` |
+| `ldap.activeDirectoryDomain` | Active Directory 域名；标准 LDAP（OpenLDAP、Synology Directory Server 等）留空 | 用 `jtrac.properties` |
+| `ldap.searchKey` | 用于匹配登录名的属性 | `uid`（AD 下为 `sAMAccountName`） |
+| `ldap.nameAttributes` | 姓名属性优先级，逗号分隔 | `gecos,displayName,cn` |
+| `ldap.mailKey` | 邮箱属性 | `mail` |
+
+### 4. 运维向小改造
+
+- 移除内置 Wiki 与 Rest servlet；顶部 `WIKI` 链接指向外部 DokuWiki（`/dokuwiki/`），文案 key `header.wiki`
+- 会话 Cookie 增加 `http-only`
+
+---
+
+## 二、直接部署（不用编译）
+
+### 方式 A：docker compose（推荐，两条命令起来）
 
 ```
-src/                  JTrac 2.3.3 源码（含本 fork 的全部改动）
-  src/main/java/info/jtrac/domain/UserGroup.java        新增：组
-  src/main/java/info/jtrac/domain/GroupSpaceRole.java   新增：组的 (空间,角色) 映射
-  src/main/java/info/jtrac/domain/UserSpaceRole.java    改：加 group 关联与 isFromGroup()
-  src/main/java/info/jtrac/wicket/GroupListPage.*       新增：组列表
-  src/main/java/info/jtrac/wicket/GroupFormPage.*       新增：组编辑
-  src/main/java/info/jtrac/wicket/OptionsPage.*         改：挂 "管理用户组" 入口
-  src/main/resources/jtrac.hbm.xml                      改：三张新表 + user_space_roles.group_id
-  src/main/resources/messages*.properties               改：组相关文案 + header.wiki
-build-groups-war.ps1  构建脚本：拿官方 2.3.3 war 当基准，替换 classes 后重新打包
-sql/group-tables-migration.sql  老库（MyISAM）升级时补建组表用的结构脚本（无数据）
+deploy/
+  docker-compose.yml          # Jetty 9.4 + MySQL 5.7
+  jtrac.properties.example    # 配置模板，复制成 jtrac.properties 再改
 ```
 
-## 构建
+```bash
+cd deploy
+cp jtrac.properties.example jtrac.properties
+# 编辑 jtrac.properties：数据库账号口令、ldap.*（不启用 LDAP 就把 ldap.url 留空）
+docker compose up -d
+```
 
-前置：JDK 8+（实测 JDK 26 用 `--release 8` 也可）、PowerShell 7、一份**官方 2.3.3 war** 作为基准包（里面带着 54 个运行期 jar）。
+打开 `http://<主机>:8080/jtrac/app`。首次管理员账号由 JTrac 自带引导页创建（默认库为空时会提示建 `admin`）。
+
+**需要自行放一个 MySQL JDBC 驱动**：把 `mysql-connector-java-5.1.49.jar` 放到 `deploy/lib/`（compose 会把它挂进容器的 `lib/ext`）。
+- 5.1.x 对应 `com.mysql.jdbc.Driver`（本仓库自带配置用的就是它）
+- 想用 MySQL 8 驱动也行，把 `database.driver` 改成 `com.mysql.cj.jdbc.Driver`
+- 驱动不随仓库分发（许可证与上游不同），从 <https://downloads.mysql.com/archives/community/> 或 Maven Central `mysql:mysql-connector-java:5.1.49` 取
+
+### 方式 B：官方 war 丢进现成容器
+
+1. 准备一个支持 **Servlet 3.1（javax.servlet）** 的容器：Jetty 9.4.x、Tomcat 8.5/9（**不要**用 Tomcat 10+，那是 jakarta 包名，这个 war 会 404）
+2. 把 `jtrac-groups-2.3.3-hut.11.war` 改名为 `jtrac.war` 放进 `webapps/`
+3. 把 MySQL 驱动放进容器的公共 lib（Jetty `lib/ext`、Tomcat `lib/`）
+4. 准备 `jtrac.home`：给它一个目录，里面放 `jtrac.properties`；用 `-Djtrac.home=/path/to/home` 启动，或在 `WEB-INF/classes/jtrac-init.properties` 里写 `jtrac.home=...`，或在 `web.xml` 加同名 init-param
+5. 建库与账号（MySQL 5.7 / MariaDB 10.x 均可）：
+
+```sql
+CREATE DATABASE jtrac DEFAULT CHARACTER SET utf8mb4;
+CREATE USER 'jtrac'@'%' IDENTIFIED BY 'change-me';
+GRANT ALL PRIVILEGES ON jtrac.* TO 'jtrac'@'%';
+```
+
+6. 启动容器。JTrac 自带 `SchemaUpdate`，**空库会自动建全部表**，不需要手工导入任何 SQL
+
+### `jtrac.properties` 最小示例
+
+```properties
+database.driver=com.mysql.jdbc.Driver
+database.url=jdbc:mysql://db:3306/jtrac?useUnicode=true&characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull
+database.username=jtrac
+database.password=change-me
+hibernate.dialect=org.hibernate.dialect.MySQL5InnoDBDialect
+hibernate.show_sql=false
+
+# 不启用 LDAP 就留空；启用后必须重启一次容器（启动期判定）
+ldap.url=
+ldap.searchBase=
+ldap.activeDirectoryDomain=
+```
+
+启用 LDAP 后，其余连接参数与属性映射可以去 `选项 → 配置链接` 里改，改完下一次登录生效。
+
+---
+
+## 三、从源码构建
+
+两条路，任选。
+
+### 路线 1：脚本式（本仓库的产线，最稳）
+
+前置：JDK 8+（实测 JDK 26 加 `--release 8` 也能过）、PowerShell 7、一份**官方 JTrac 2.3.3 war** 作为 classpath 基准（里面有 54 个运行期 jar）、`javax.servlet-api-3.1.0.jar`（provided 依赖，war 里没有）。
 
 ```powershell
 pwsh -File .\build-groups-war.ps1 `
   -BaseWar  "D:\path\to\jtrac.war" `
-  -Version  "2.3.3-hut.1" `
+  -Version  "2.3.3-hut.11" `
   -WorkDir  "C:\jtrac-build\work" `
-  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.1.war"
+  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.11.war"
 ```
 
-脚本做四件事：编译 `src` 全量 Java（classpath 取自基准 war 的 `WEB-INF/lib`，另加 `javax.servlet-api-3.1.0.jar`，属 provided 依赖、war 里没有）；拷贝页面模板与静态资源；从基准 war 补回源码树里没有的单个 class（`DiffMatchPatch$1`）；生成 `jtrac-version.properties` 并重新打包。
+脚本做四件事：解包基准 war → 用它 `WEB-INF/lib` 当 classpath 全量编译 `src`（`javac --release 8`）→ 拷贝模板与静态资源、补回源码树里缺的单个 class（`DiffMatchPatch$1`）→ 写 `jtrac-version.properties` 后重新打包。
+`.gitignore` 排除了 `extra/*.jar`，servlet-api 请自行从 Maven Central 取。
 
-`extra/javax.servlet-api-3.1.0.jar` 不入库（见 `.gitignore`），请自行从 Maven Central 取 `javax.servlet:javax.servlet-api:3.1.0`。
+**构建别放在网络盘上**：javac 往 SMB 写 class 会慢到不可用，`-WorkDir` 指本地盘。
 
-## 数据库说明
+### 路线 2：Maven
 
-**本仓库不包含任何数据库内容**：没有 SQL dump、没有建库脚本、没有账号口令。
+`src/pom.xml` 是上游 2.3.3 的 pom（wicket 1.3.7 / spring 2.5.6 / hibernate 3.2.7 那一套），依赖都在 Maven Central：
 
-JTrac 自带 `SchemaUpdate`，war 启动时会自动把缺失的表/列建出来。**全新库没问题；老库要留意下面这个坑**。
-
-### 老库（MyISAM）升级的坑 —— hut.2 修复
-
-`users`、`spaces` 在原始 JTrac 里是 MyISAM。Hibernate 给新表建外键时，凡是指向这两张表的外键都会失败（MyISAM 不支持外键），`SchemaUpdate` 只打印失败语句、不中断启动，结果就是"列加上了、表没建出来"，进组页面报 `Table 'jtrac.user_groups' doesn't exist`。
-
-hut.2 的处理：`jtrac.hbm.xml` 里所有涉及组的新关联一律声明 `foreign-key="none"`，让建表不依赖老库的表引擎；已经在跑的老库若已处于"列有、表无"的半状态，直接执行一次：
-
-```
-mysql -h<jtrac-mysql> -u<用户> -p <库名> < sql/group-tables-migration.sql
+```bash
+cd src && mvn -DskipTests package
 ```
 
-脚本是幂等的（`create table if not exists`），只建结构、不碰数据；`user_space_roles.group_id` 那句若该列已存在请跳过。
+产物 `src/target/jtrac-2.3.3.war` 只包含**本仓库源码**，运行期库靠 Maven 解析；若要「一个 war 自包含」，用路线 1。
+上游那套老依赖在 JDK 11+ 上没验证过，稳妥用 JDK 8 构建。
 
-日志里若出现一次 `Duplicate column name 'group_id'` 的 ERROR 属正常，说明列已存在。
+---
 
-## 已知限制
+## 四、LDAP 怎么接（踩过的坑）
 
-- 组只在 `user_space_roles` 层面授权，不改变 JTrac 的 `ROLE_ADMIN` / 空间角色判定逻辑
-- 组删除会连带删除该组物化出来的授权行；手工授权的行保留
-- 组成员变动即时生效，用户下次登录/刷新页面后看到的空间列表随之变化（JTrac 每次请求都按库判定权限）
+- **绑定 DN 直接拼**：非 AD 模式下用 `searchKey + "=" + 登录名 + "," + searchBase` 去 bind，所以**用户条目必须直接位于 `searchBase` 下一层**（如 `uid=jasonl,cn=users,dc=nas,dc=local`）。不做「先查真实 DN 再 bind」的兜底，这是已知限制
+- **AD 模式**：`ldap.activeDirectoryDomain` 非空即走 `DOMAIN\user` + FastBind 控制，`searchKey` 默认换 `sAMAccountName`
+- **只读同步，不写目录**：本版只从目录读姓名/邮箱，从不往目录写。想在目录侧改口令、加用户，走你目录自己的工具
+- **全新用户不会自动建号**：目录里有、JTrac 库里没有的人，首次登录仍会失败（`ldap user not allocated to any Spaces`）。先在 `管理用户` 里建同名账号或用 LDAP 组映射，autoprovision 还没做
+- **同一次登录页头还是旧名**：姓名同步是 bulk HQL 写的，绕过 Hibernate 一级缓存，页头下次登录才刷新——属预期行为
+- Synology Directory Server 实测要点：用户容器的常见 DN 是 `cn=users,...`（不是 `ou=people,...`）；绑定账号用目录里的管理员条目（`uid=admin,cn=users,...`），不是 DSM 的 `admin`
 
-## 版本记录
+---
 
-只列表结构或行为上的变化，方便对照回滚。
+## 五、数据库
+
+**本仓库不含任何数据库内容**：没有 dump、没有数据、没有口令，`sql/` 下只有结构脚本。
+
+JTrac 的 `SchemaUpdate` 启动时会增量建表，**空库直接可用**。老库要留意这个坑：
+
+`users`、`spaces` 在原始 JTrac 里是 MyISAM，Hibernate 给新表建外键时，凡指向这两张表的外键都会失败（MyISAM 不支持外键），`SchemaUpdate` 只打日志不中断，结果「列加上了、表没建出来」，进组页面报 `Table 'jtrac.user_groups' doesn't exist`。
+
+hut.2 的修法：`jtrac.hbm.xml` 里所有涉及组的新关联一律 `foreign-key="none"`。已在跑的老库若处于「列有、表无」的半状态，执行一次：
+
+```bash
+mysql -h<jtrac-mysql> -u<user> -p <db> < sql/group-tables-migration.sql
+```
+
+脚本幂等（`create table if not exists`），只建结构不碰数据；`user_space_roles.group_id` 那句若列已存在，日志里出现一次 `Duplicate column name 'group_id'` 属正常。
+
+---
+
+## 六、目录结构
+
+```
+src/                                JTrac 2.3.3 源码（含本 fork 全部改动）
+  src/main/java/info/jtrac/domain/UserGroup.java            新增：组
+  src/main/java/info/jtrac/domain/GroupSpaceRole.java       新增：组的 (空间,角色)
+  src/main/java/info/jtrac/domain/UserSpaceRole.java        改：group 关联 + isFromGroup()
+  src/main/java/info/jtrac/wicket/GroupListPage.*           新增：组列表
+  src/main/java/info/jtrac/wicket/GroupFormPage.*           新增：组编辑
+  src/main/java/info/jtrac/acegi/JtracLdapAuthenticationProvider.java  改：登录后同步姓名/邮箱、运行时可配
+  src/main/java/info/jtrac/domain/Config.java               改：ldap.* 进入配置白名单
+  src/main/java/info/jtrac/hibernate/HibernateJtracDao.java 改：updateUserProfileFromLdap()
+  src/main/resources/jtrac.hbm.xml                          改：三张新表 + user_space_roles.group_id
+  src/main/resources/messages*.properties                   改：组与 LDAP 文案
+build-groups-war.ps1                构建脚本（基准 war + 重打包）
+sql/group-tables-migration.sql      老库（MyISAM）补建组表的结构脚本，无数据
+jtrac-groups-2.3.3-hut.11.war       现成可部署包
+deploy/                             docker compose 与配置模板
+```
+
+---
+
+## 七、版本记录
 
 | tag | 内容 |
-|---|---|
+| --- | --- |
 | `2.3.3-hut.1` | 组功能初版：三张新表 + 物化授权 + 组列表/组表单 |
 | `2.3.3-hut.2` | 老库升级修复：组相关关联全部 `foreign-key="none"`，`sql/group-tables-migration.sql` |
-| `2.3.3-hut.3` | 组成员页显示"（来自组 X）"、组继承行禁止单独删除；用户页新增"所属用户组"（一人可进多组）；LDAP 组名字段支持多值 |
-| `2.3.3-hut.4` | 组写入改 HQL 批量删除（修 `ObjectDeletedException`）；同步改"两遍扫"，删后能再加回 |
-| `2.3.3-hut.5` | 写方法改名 `store*` 以落进写事务（修 `read-only mode`）；"管理用户组"菜单移到"管理用户"下方 |
-| `2.3.3-hut.6` | 修组内"移除空间/角色"的 `StaleStateException`（只移集合，交给孤儿删除）；新建组 id 回写；超管三层守卫；多组交叉同角色不丢权；移除授权按 id 身份删；`sync*` 进写事务；LDAP 列宽 500 补迁移；组名长度与重名提示 |
+| `2.3.3-hut.3` | 组成员页显示「（来自组 X）」、组继承行禁止单独删除；用户页新增「所属用户组」；LDAP 组名支持多值 |
+| `2.3.3-hut.4` | 组写入改 HQL 批量删（修 `ObjectDeletedException`）；同步改「两遍扫」 |
+| `2.3.3-hut.5` | 写方法改名 `store*` 以落进写事务（修 `read-only mode`）；「管理用户组」菜单移到「管理用户」下方 |
+| `2.3.3-hut.6` | 修「移除空间/角色」`StaleStateException`；超管三层守卫；多组交叉同角色不丢权；按 id 身份删授权 |
+| `2.3.3-hut.7` | 组表单三个输入框等宽；组名长度与重名提示 |
+| `2.3.3-hut.8` | LDAP 登录后把目录里的姓名/邮箱同步进本地 `users` 行（只写差异、空值不清空） |
+| `2.3.3-hut.9` | 姓名取值链 `gecos → displayName → cn`；6 个 `ldap.*` 键进配置页，运行时生效、免重启 |
+| `2.3.3-hut.10` | 修复语言包被截断导致界面回落英文（zh_CN 原文逐字节还原） |
+| `2.3.3-hut.11` | 文档与交付整理：README 部署指南、docker compose、配置模板、示例地址脱敏；war 入仓 |
 
 ### 几个踩过的 Hibernate 坑（改代码前先看）
 
-1. **删子对象不要用 HQL 批量删**：`User.spaceRoles` / `UserGroup.spaceRoles` 都是 `cascade=all` / `all-delete-orphan`，批量删了行再从集合里移出，flush 时会再删一次 → `Batch update returned unexpected row count from update [0]`。正确做法是只动集合，交给孤儿删除。
-2. **`merge()` 不回写 id**：新建对象 `merge` 后原实例 id 仍是 0，要用返回值。
-3. **事务白名单靠方法名前缀**：`applicationContext.xml` 只让 `store*/update*/remove*/bulkUpdate*/sync*` 开写，其余只读。新写方法必须叫这些名字，否则 `Write operations are not allowed in read-only mode`。
-4. **`merge` 之后要 `flush`**：否则紧随的同步查询读到入库前的快照，会出现"刚加完第二个成员，查出来只有 1 个"。
+1. **删子对象别用 HQL 批量删**：`User.spaceRoles` / `UserGroup.spaceRoles` 都是 `cascade=all` / `all-delete-orphan`，批量删了行再从集合里移出，flush 时会再删一次 → `Batch update returned unexpected row count from update [0]`。只动集合，交给孤儿删除
+2. **`merge()` 不回写 id**：新建对象 merge 后原实例 id 仍是 0，要用返回值
+3. **事务白名单靠方法名前缀**：`applicationContext.xml` 只让 `store*/update*/remove*/bulkUpdate*/sync*` 开写事务，其余只读；新写方法必须叫这些名字，否则 `Write operations are not allowed in read-only mode`
+4. **`merge` 之后要 `flush`**：否则紧随的同步查询读到入库前的快照，出现「刚加完第二个成员，查出来只有 1 个」
 
-## 许可与致谢
+---
 
-代码来自 JTrac 2.3.3（Apache License 2.0），本仓库仅为内部改造的公开留档。原始版权声明保留在 `src/license.txt` 与各源文件头部。
+## 八、已知限制
+
+- 组只在 `user_space_roles` 层面授权，不改 JTrac 的 `ROLE_ADMIN` 与空间角色判定逻辑
+- 删组会连带删该组物化出来的授权行；手工授权的行保留
+- 多组同时授予同一 `(空间,角色)` 会留下重复的 `user_space_roles` 行（不影响权限判定，未加唯一索引）
+- LDAP 只有登录时同步，没有定时任务；目录里删人不会自动停用 JTrac 账号
+- 没有 autoprovision（首次登录自动建号）、没有 LDAP 组 → JTrac 用户组的自动映射（`user_groups.ldap_group_name` 目前只是预留字段）
+- `messages_zh_CN.properties` 比英文包少约 100 个键（上游 2.3.3 自带状态），这些位置回落英文
+- 站点默认语言取 `config.locale.default`，未设置时回落 `en`（登录后按用户自己的语言设置）
+
+## 九、许可与致谢
+
+- 代码源自 JTrac 2.3.3，**Apache License 2.0**，原始版权声明保留在 `src/license.txt`、`src/notice.txt` 与各源文件头
+- 本仓库为个人改造留档，允许公开参考与引用，**请保留来源声明**并注明「基于 JTrac 2.3.3（HUT fork）」
+- 运行期 jar 沿用基准 2.3.3 war 内的版本（其中部分库比上游 2.3.3 新，如 POI 5.2.5、HikariCP 4.0.3、commonmark 0.22.0），各自遵循其原始许可证
+- MySQL Connector/J 不随仓库分发

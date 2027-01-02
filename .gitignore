@@ -7,8 +7,15 @@ build/
 *.class
 *.log
 
+# 但仓库根目录那个「现成可部署包」要入库，方便直接下载
+!/jtrac-groups-2.3.3-hut.*.war
+
 # provided dependency, take it from Maven Central (javax.servlet:javax.servlet-api:3.1.0)
 extra/*.jar
+
+# deploy 下的本地数据与驱动不入库（驱动许可证不同，自行下载）
+deploy/data/
+deploy/lib/*.jar
 
 # never commit database content or secrets (schema-only DDL is allowed, see sql/)
 *.sql
