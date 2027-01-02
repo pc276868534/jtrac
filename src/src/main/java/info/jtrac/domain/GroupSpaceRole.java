@@ -45,7 +45,7 @@ public class GroupSpaceRole implements Serializable {
     }
     
     /**
-     * label used in the admin screens, e.g. "NSE3 - National Switching [NSE3] : ADMIN"
+     * label used in the admin screens, e.g. "PRJ1 - Project One [PRJ1] : ADMIN"
      */
     public String getLabel() {
         if (space == null) {

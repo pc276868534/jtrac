@@ -6,7 +6,7 @@
 > 本仓库的全部改动集中在 `info.jtrac` 包内，见 `NOTICE`。
 > 如果你是来找原版 JTrac，请去上游站点；这里的代码只适合「想要用户组 + 目录账号打通」的场景。
 
-现成可部署的包：仓库根目录的 **`jtrac-groups-2.3.3-hut.11.war`**，丢进容器即可跑，无需编译。
+现成可部署的包：仓库根目录的 **`jtrac-groups-2.3.3-hut.12.war`**，丢进容器即可跑，无需编译。
 
 ---
 
@@ -76,7 +76,7 @@ docker compose up -d
 4. 建第一个管理员（空库 JTrac 会建表，但**不会建任何账号**，没人能登录）：
 
 ```bash
-mysql -h127.0.0.1 -P3306 -ujtrac -p jtrac < ../sql/bootstrap-admin.sql
+mysql -h127.0.0.1 -P3306 -ujtrac -p jtrac < ../sql/setup.sql
 ```
 
 登录 `admin` / `change-me-now`，立刻改口令。
@@ -90,7 +90,7 @@ mysql -h127.0.0.1 -P3306 -ujtrac -p jtrac < ../sql/bootstrap-admin.sql
 ### 方式 B：官方 war 丢进现成容器
 
 1. 准备一个支持 **Servlet 3.1（javax.servlet）** 的容器：Jetty 9.4.x、Tomcat 8.5/9（**不要**用 Tomcat 10+，那是 jakarta 包名，这个 war 会 404）
-2. 把 `jtrac-groups-2.3.3-hut.11.war` 改名为 `jtrac.war` 放进 `webapps/`
+2. 把 `jtrac-groups-2.3.3-hut.12.war` 改名为 `jtrac.war` 放进 `webapps/`
 3. 把 MySQL 驱动放进容器的公共 lib（Jetty `lib/ext`、Tomcat `lib/`）
 4. 准备 `jtrac.home`：给它一个目录，里面放 `jtrac.properties`；用 `-Djtrac.home=/path/to/home` 启动，或在 `WEB-INF/classes/jtrac-init.properties` 里写 `jtrac.home=...`，或在 `web.xml` 加同名 init-param
 5. 建库与账号（MySQL 5.7 / MariaDB 10.x 均可）：
@@ -102,7 +102,7 @@ GRANT ALL PRIVILEGES ON jtrac.* TO 'jtrac'@'%';
 ```
 
 6. 启动容器。JTrac 自带 `SchemaUpdate`，**空库会自动建全部表**，不需要手工导入任何 DDL
-7. 建第一个管理员（这一步不能省）：`mysql ... jtrac < sql/bootstrap-admin.sql`，然后 `admin` / `change-me-now` 登录并立即改口令。JTrac 用 MD5 存口令（32 位小写十六进制），所以 `MD5()` 直接可用；全局超级管理员 = `user_space_roles` 里 `space_id` 为 NULL 且 `role_key='ROLE_ADMIN'` 的那一行，空间内管理员则是 `space_id` 非空 + `role_key='ADMIN'`
+7. 跑一次 `sql/setup.sql`（补齐组功能结构，并在 users 为空时建第一个管理员）：`mysql ... jtrac < sql/setup.sql`，然后 `admin` / `change-me-now` 登录并立即改口令。JTrac 用 MD5 存口令（32 位小写十六进制），所以 `MD5()` 直接可用；全局超级管理员 = `user_space_roles` 里 `space_id` 为 NULL 且 `role_key='ROLE_ADMIN'` 的那一行，空间内管理员则是 `space_id` 非空 + `role_key='ADMIN'`
 
 ### `jtrac.properties` 最小示例
 
@@ -137,7 +137,7 @@ pwsh -File .\build-groups-war.ps1 `
   -BaseWar  "D:\path\to\jtrac.war" `
   -Version  "2.3.3-hut.11" `
   -WorkDir  "C:\jtrac-build\work" `
-  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.11.war"
+  -OutWar   "C:\jtrac-build\jtrac-groups-2.3.3-hut.12.war"
 ```
 
 脚本做四件事：解包基准 war → 用它 `WEB-INF/lib` 当 classpath 全量编译 `src`（`javac --release 8`）→ 拷贝模板与静态资源、补回源码树里缺的单个 class（`DiffMatchPatch$1`）→ 写 `jtrac-version.properties` 后重新打包。
@@ -160,7 +160,7 @@ cd src && mvn -DskipTests package
 
 ## 四、LDAP 怎么接（踩过的坑）
 
-- **绑定 DN 直接拼**：非 AD 模式下用 `searchKey + "=" + 登录名 + "," + searchBase` 去 bind，所以**用户条目必须直接位于 `searchBase` 下一层**（如 `uid=jasonl,cn=users,dc=nas,dc=local`）。不做「先查真实 DN 再 bind」的兜底，这是已知限制
+- **绑定 DN 直接拼**：非 AD 模式下用 `searchKey + "=" + 登录名 + "," + searchBase` 去 bind，所以**用户条目必须直接位于 `searchBase` 下一层**（如 `uid=alice,cn=users,dc=example,dc=com`）。不做「先查真实 DN 再 bind」的兜底，这是已知限制
 - **AD 模式**：`ldap.activeDirectoryDomain` 非空即走 `DOMAIN\user` + FastBind 控制，`searchKey` 默认换 `sAMAccountName`
 - **只读同步，不写目录**：本版只从目录读姓名/邮箱，从不往目录写。想在目录侧改口令、加用户，走你目录自己的工具
 - **全新用户不会自动建号**：目录里有、JTrac 库里没有的人，首次登录仍会失败（`ldap user not allocated to any Spaces`）。先在 `管理用户` 里建同名账号或用 LDAP 组映射，autoprovision 还没做
@@ -171,7 +171,7 @@ cd src && mvn -DskipTests package
 
 ## 五、数据库
 
-**本仓库不含任何数据库内容**：没有 dump、没有数据、没有口令，`sql/` 下只有结构脚本。
+**本仓库不含任何业务数据**：没有 dump、没有数据行、没有口令。`sql/setup.sql` 只有表结构 + 一个 `change-me-now` 的模板管理员（且仅在 users 表为空时才插入）。
 
 JTrac 的 `SchemaUpdate` 启动时会增量建表，**空库直接可用**。老库要留意这个坑：
 
@@ -180,7 +180,7 @@ JTrac 的 `SchemaUpdate` 启动时会增量建表，**空库直接可用**。老
 hut.2 的修法：`jtrac.hbm.xml` 里所有涉及组的新关联一律 `foreign-key="none"`。已在跑的老库若处于「列有、表无」的半状态，执行一次：
 
 ```bash
-mysql -h<jtrac-mysql> -u<user> -p <db> < sql/group-tables-migration.sql
+mysql -h<jtrac-mysql> -u<user> -p <db> < sql/setup.sql
 ```
 
 脚本幂等（`create table if not exists`），只建结构不碰数据；`user_space_roles.group_id` 那句若列已存在，日志里出现一次 `Duplicate column name 'group_id'` 属正常。
@@ -202,9 +202,8 @@ src/                                JTrac 2.3.3 源码（含本 fork 全部改�
   src/main/resources/jtrac.hbm.xml                          改：三张新表 + user_space_roles.group_id
   src/main/resources/messages*.properties                   改：组与 LDAP 文案
 build-groups-war.ps1                构建脚本（基准 war + 重打包）
-sql/group-tables-migration.sql      老库（MyISAM）补建组表的结构脚本，无数据
-sql/bootstrap-admin.sql             首次部署建第一个全局管理员（模板，口令需改）
-jtrac-groups-2.3.3-hut.11.war       现成可部署包
+sql/setup.sql                       唯一的安装脚本：建组功能结构 + 首次部署建模板管理员，幂等、无业务数据
+jtrac-groups-2.3.3-hut.12.war       现成可部署包
 deploy/                             docker compose 与配置模板
 ```
 
@@ -215,7 +214,7 @@ deploy/                             docker compose 与配置模板
 | tag | 内容 |
 | --- | --- |
 | `2.3.3-hut.1` | 组功能初版：三张新表 + 物化授权 + 组列表/组表单 |
-| `2.3.3-hut.2` | 老库升级修复：组相关关联全部 `foreign-key="none"`，`sql/group-tables-migration.sql` |
+| `2.3.3-hut.2` | 老库升级修复：组相关关联全部 `foreign-key="none"`，配套结构脚本（现已并入 `sql/setup.sql`） |
 | `2.3.3-hut.3` | 组成员页显示「（来自组 X）」、组继承行禁止单独删除；用户页新增「所属用户组」；LDAP 组名支持多值 |
 | `2.3.3-hut.4` | 组写入改 HQL 批量删（修 `ObjectDeletedException`）；同步改「两遍扫」 |
 | `2.3.3-hut.5` | 写方法改名 `store*` 以落进写事务（修 `read-only mode`）；「管理用户组」菜单移到「管理用户」下方 |
@@ -225,6 +224,7 @@ deploy/                             docker compose 与配置模板
 | `2.3.3-hut.9` | 姓名取值链 `gecos → displayName → cn`；6 个 `ldap.*` 键进配置页，运行时生效、免重启 |
 | `2.3.3-hut.10` | 修复语言包被截断导致界面回落英文（zh_CN 原文逐字节还原） |
 | `2.3.3-hut.11` | 文档与交付整理：README 部署指南、docker compose、配置模板、示例地址脱敏；war 入仓 |
+| `2.3.3-hut.12` | 安装脚本合并为单个 `sql/setup.sql`（结构 + 模板管理员，幂等）；代码注释与文档里的内部空间名/账号示例全部脱敏 |
 
 ### 几个踩过的 Hibernate 坑（改代码前先看）
 

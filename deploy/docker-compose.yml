@@ -35,7 +35,7 @@ services:
       # jtrac.home：里面必须有 jtrac.properties，日志与附件也写在这里
       JAVA_OPTIONS: "-Djtrac.home=/var/lib/jetty/data -Xmx512m"
     volumes:
-      - ../jtrac-groups-2.3.3-hut.11.war:/var/lib/jetty/webapps/jtrac.war:ro
+      - ../jtrac-groups-2.3.3-hut.12.war:/var/lib/jetty/webapps/jtrac.war:ro
       - ./data:/var/lib/jetty/data
       - ./lib:/var/lib/jetty/lib/ext:ro
     restart: unless-stopped
